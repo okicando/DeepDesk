@@ -4,6 +4,7 @@ import Foundation
 public struct DeepSeekMessage: Encodable, Equatable, Sendable {
     public enum Role: String, Encodable, Sendable {
         case system, user, assistant
+        case latestReminder = "latest_reminder"
     }
 
     public let role: Role
@@ -211,7 +212,11 @@ public struct DeepSeekClient: Sendable {
         guard supported || web == .off else { throw DeepSeekError.webUnsupported }
         // Flash accepts previous server tool calls even with new tools disabled.
         // Preserve the text but omit those extensions when switching to Pro.
-        let history = supported ? messages : messages.map { DeepSeekMessage(role: $0.role, content: $0.content) }
+        let history = supported ? messages : messages.compactMap { message -> DeepSeekMessage? in
+            guard message.role != .latestReminder else { return nil }
+            return DeepSeekMessage(role: message.role, content: message.content)
+        }
+        guard !history.isEmpty else { throw DeepSeekError.invalidRequest }
         var request = try request(path: "chat/completions", apiKey: apiKey)
         request.httpMethod = "POST"
         request.timeoutInterval = 120

@@ -36,7 +36,9 @@ struct ReplyBuffer {
             if !finalSteps.isEmpty && !turn.reasoning.hasPrefix(finalSteps) {
                 turn.reasoning = finalSteps + (streamedSteps.isEmpty ? turn.reasoning : unassignedReasoning)
             }
-            turn.webSteps = steps
+            // An annotations-only delta must not erase streamed queries. Only complete
+            // server_tool_calls from the final delta can be replayed in a later request.
+            if !steps.isEmpty { turn.webSteps = steps }
             turn.webCitations = citations
             turn.hasFinalWebSteps = !steps.isEmpty ? true : nil
         case .usage(let usage):

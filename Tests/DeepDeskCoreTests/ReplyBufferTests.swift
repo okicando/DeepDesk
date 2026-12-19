@@ -47,7 +47,9 @@ final class ReplyBufferTests: XCTestCase {
         XCTAssertNil(turn.hasFinalWebSteps)
         var chat = Conversation(id: UUID(), question: turn.question)
         chat.turns = [turn]
-        XCTAssertEqual(chat.context(asking: "下一条").count, 2)
+        let messages = chat.context(asking: "下一条")
+        XCTAssertEqual(messages.map(\.role), [.system, .latestReminder, .user])
+        XCTAssertTrue(messages.allSatisfy { $0.serverToolCalls == nil })
     }
 
     func testFilteredReplyRemovesReasoningAndAnnotations() {
@@ -68,8 +70,14 @@ final class ReplyBufferTests: XCTestCase {
         let turn = try JSONDecoder().decode(Turn.self, from: Data(json.utf8))
         XCTAssertEqual(turn.reasoning, "旧过程")
         XCTAssertNil(turn.thinkingSeconds)
+        XCTAssertNil(turn.requestTime)
         XCTAssertEqual(turn.webMode, .off)
         XCTAssertTrue(turn.webReferences.isEmpty)
         XCTAssertNil(turn.usage?.serverToolUse)
+        var chat = Conversation(id: UUID(), question: turn.question)
+        chat.turns = [turn]
+        let messages = chat.context(asking: "今天的日期")
+        XCTAssertEqual(messages.map(\.role), [.system, .user, .assistant, .latestReminder, .user])
+        XCTAssertEqual(messages.filter { $0.role == .assistant }, [.init(role: .assistant, content: "回答")])
     }
 }

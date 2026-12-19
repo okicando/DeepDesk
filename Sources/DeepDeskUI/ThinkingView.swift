@@ -158,7 +158,12 @@ struct ThinkingView: View {
                             AnswerView(text: text)
                         }
                     case .tools(let calls):
-                        tools(calls, live: state.live)
+                        VStack(alignment: .leading, spacing: 4) {
+                            tools(calls, live: state.live)
+                            if state.disclosure == .expanded, let query = Self.searchDetail(calls, live: state.live) {
+                                Text(verbatim: query).textSelection(.enabled)
+                            }
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -214,6 +219,20 @@ struct ThinkingView: View {
         }
     }
 
+    private nonisolated static func searchTerms(_ call: WebCall) -> String? {
+        guard call.action.type == "search", let queries = call.action.queries else { return nil }
+        let terms = queries.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }.joined(separator: "、")
+        return terms.isEmpty ? nil : terms
+    }
+
+    // In progress the caption already contains the query. Keep it available after completion.
+    nonisolated static func searchDetail(_ calls: [WebCall], live: Bool) -> String? {
+        guard let call = calls.first, !(live && call.status == "in_progress"),
+              let terms = searchTerms(call) else { return nil }
+        return "搜索词  " + terms
+    }
+
     nonisolated static func toolCaption(_ calls: [WebCall], live: Bool) -> String {
         guard let call = calls.first else { return "" }
         let action = call.action.type
@@ -222,7 +241,7 @@ struct ThinkingView: View {
         if completed.count + failed.count < calls.count {
             guard live else { return "操作已中断" }
             switch action {
-            case "search": return "搜索 " + (call.action.queries?.joined(separator: "、") ?? "网页")
+            case "search": return "搜索 " + (searchTerms(call) ?? "网页")
             case "find_in_page": return "页内查找 " + (call.action.pattern ?? "内容")
             default:
                 let reading = action == "read_link"
@@ -241,10 +260,20 @@ struct ThinkingView: View {
         }
         let suffix = failed.isEmpty ? "" : "，\(failed.count) 个失败"
         switch action {
-        case "search": return "搜索到 \(call.sources?.count ?? 0) 个网页"
+        case "search":
+            guard let sources = call.sources else { return "搜索完成" }
+            let urls = Set(sources.compactMap { WebReference.destination($0.url) })
+            if urls.isEmpty { return sources.isEmpty ? "未搜到网页" : "未返回可用网页" }
+            return "搜索到 \(urls.count) 个网页"
         case "find_in_page": return "已查找 " + (call.action.pattern ?? "网页内容")
-        case "read_link": return "已阅读 \(completed.count) 个链接" + suffix
-        default: return "已浏览 \(completed.count) 个页面" + suffix
+        default:
+            let urls = completed.compactMap { ($0.page?.url ?? $0.action.url).flatMap(WebReference.destination) }
+            let reading = action == "read_link"
+            if urls.count != completed.count {
+                return (reading ? "已阅读" : "已浏览") + " \(completed.count) 次" + suffix
+            }
+            let count = Set(urls).count
+            return (reading ? "已阅读 \(count) 个链接" : "已浏览 \(count) 个页面") + suffix
         }
     }
 

@@ -82,4 +82,34 @@ final class ThinkingViewTests: XCTestCase {
         XCTAssertEqual(preview, String(turn.reasoning.suffix(320)))
         XCTAssertEqual(full, turn.reasoning)
     }
+
+    func testCompletedSearchKeepsQueriesAndCountsOnlyDistinctUsableURLs() throws {
+        let source = WebSource(url: "https://example.org/old")
+        var call = WebCall(index: 0, id: "s", type: "deepseek_web_search", kind: "search",
+                           action: WebAction(type: "search", queries: ["今日黄历", "  ", "北京时间"]),
+                           sources: [source, source, WebSource(url: "file:///invalid")])
+        XCTAssertNil(ThinkingView.searchDetail([call], live: true))
+        call.status = "completed"
+        turn.webSteps = [.init(index: 0, calls: [call])]
+        turn = try JSONDecoder().decode(Turn.self, from: JSONEncoder().encode(turn))
+        guard case let .tools(calls) = panel(.expanded, pending: false).rows.first else { return XCTFail() }
+        XCTAssertEqual(ThinkingView.toolCaption(calls, live: false), "搜索到 1 个网页")
+        XCTAssertEqual(ThinkingView.searchDetail(calls, live: false), "搜索词  今日黄历、北京时间")
+    }
+
+    func testFailedAndEmptySearchRetainQueryAndRepeatedPagesCountOnce() {
+        var search = WebCall(index: 0, id: "s", type: "deepseek_web_search", kind: "search",
+                             action: WebAction(type: "search", queries: ["今天日期"]), status: "completed", sources: [])
+        XCTAssertEqual(ThinkingView.toolCaption([search], live: false), "未搜到网页")
+        XCTAssertEqual(ThinkingView.searchDetail([search], live: false), "搜索词  今天日期")
+        search.status = "failed"
+        XCTAssertEqual(ThinkingView.toolCaption([search], live: false), "搜索失败")
+        XCTAssertEqual(ThinkingView.searchDetail([search], live: false), "搜索词  今天日期")
+        let pages = (0..<2).map { index in
+            WebCall(index: index, id: "p\(index)", type: "deepseek_web_search", kind: "deep_search",
+                    action: WebAction(type: "open_page", url: "https://example.org/"), status: "completed")
+        }
+        XCTAssertEqual(ThinkingView.toolCaption(pages, live: false), "已浏览 1 个页面")
+        XCTAssertNil(ThinkingView.searchDetail(pages, live: false))
+    }
 }

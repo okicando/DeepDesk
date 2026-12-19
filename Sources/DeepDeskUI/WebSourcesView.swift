@@ -69,6 +69,9 @@ struct WebSourcesView: View {
                                     }
                                 }
                                 .font(.caption).lineLimit(1)
+                                if let day = reference.publicationDate {
+                                    Text("发布于 \(day)").font(.caption)
+                                }
                             }
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)

@@ -39,6 +39,7 @@ public final class Workspace {
     private let history: LocalHistoryStore<Conversation>
     private let vault: any KeyStore
     private let client: any ChatService
+    private let requestTime: @MainActor () -> RequestTime
     private var historyLoaded = false
 
     public var current: Conversation? {
@@ -67,7 +68,9 @@ public final class Workspace {
         self.init(history: .init(), vault: LocalKeychain(), client: DeepSeekClient())
     }
 
-    init(history: LocalHistoryStore<Conversation>, vault: any KeyStore, client: any ChatService) {
+    init(history: LocalHistoryStore<Conversation>, vault: any KeyStore, client: any ChatService,
+         requestTime: @escaping @MainActor () -> RequestTime = { RequestTime() }) {
+        self.requestTime = requestTime
         self.history = history
         self.vault = vault
         self.client = client
@@ -223,10 +226,12 @@ public final class Workspace {
             chat.title = Self.distinct(chat.title, among: Set(chats.map(\.title)))
         }
         if retry { chat.turns.removeLast() }
-        let messages = chat.context(asking: prompt, includeWebHistory: DeepSeekClient.supportsWeb(model))
-        let turn = Turn(question: prompt, model: model, thinking: thinking, web: web)
+        let time = requestTime()
+        let messages = chat.context(asking: prompt, includeFlashExtensions: DeepSeekClient.supportsWeb(model),
+                                    time: time, web: web)
+        let turn = Turn(question: prompt, model: model, thinking: thinking, web: web, requestTime: time)
         chat.turns.append(turn)
-        chat.updatedAt = Date()
+        chat.updatedAt = time.date
         if temporary {
             temporaryChat = chat
         } else {

@@ -105,12 +105,17 @@ private struct ExchangeView: View {
                 AnswerView(text: turn.answer, citations: turn.webCitations)
             }
             if !pending {
+                if let activity = WebActivity.summary(for: turn) {
+                    Label(activity, systemImage: "globe")
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("webActivity")
+                }
                 let references = turn.webReferences
                 if !references.isEmpty {
                     Button { showSources = true } label: {
                         HStack(spacing: 6) {
                             Image(systemName: "globe")
-                            Text("网页来源 · \(references.count)")
+                            Text(WebActivity.sourcesLabel(references))
                             Image(systemName: "chevron.right").font(.caption2)
                         }
                         .font(.callout.weight(.medium))
@@ -155,6 +160,20 @@ private struct ExchangeView: View {
             }
             .padding(.horizontal, 16).padding(.vertical, 12)
             .background(Color.deskBlue.opacity(0.105), in: RoundedRectangle(cornerRadius: 18))
+            if let time = turn.requestTime, RequestTime.asksForClock(turn.question) {
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text("发送时设备时间  \(time.localTimestamp)  \(time.offset)")
+                        .accessibilityIdentifier("deviceClock")
+                    if time.localTimestamp != time.beijingTimestamp {
+                        Text("北京时间  \(time.beijingTimestamp)")
+                    }
+                }
+                .font(.footnote.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.trailing)
+                .textSelection(.enabled)
+                .padding(.top, 4)
+            }
             HStack(spacing: 6) {
                 Button {
                     if !store.draft.isEmpty { store.draft += "\n" }
@@ -191,7 +210,7 @@ private struct ExchangeView: View {
             }
             Spacer(minLength: 0)
             if let usage = turn.usage {
-                UsageButton(usage: usage)
+                UsageButton(usage: usage, time: turn.requestTime)
             }
         }
         .font(.callout)
@@ -200,8 +219,37 @@ private struct ExchangeView: View {
     }
 }
 
+// Tool declarations, actual tool activity and cited URLs are separate evidence.
+enum WebActivity {
+    static func summary(for turn: Turn) -> String? {
+        guard turn.webMode != .off, turn.notice == nil, !turn.answer.isEmpty else { return nil }
+        let calls = turn.webSteps.flatMap(\.calls)
+        // The expandable timeline already lists each call, including empty results and failures.
+        if !calls.isEmpty {
+            if !turn.reasoning.isEmpty, calls.allSatisfy({ $0.status == "failed" }) {
+                return turn.webMode == .readLinks ? "链接读取失败" : "联网失败"
+            }
+            return nil
+        }
+        if let tools = turn.usage?.serverToolUse {
+            var entries: [String] = []
+            if tools.toolSearch > 0 { entries.append("搜索 \(tools.toolSearch) 次") }
+            if tools.toolFetch > 0 { entries.append("网页读取 \(tools.toolFetch) 次") }
+            if tools.toolImageSearch > 0 { entries.append("图片搜索 \(tools.toolImageSearch) 次") }
+            if !entries.isEmpty { return entries.joined(separator: " · ") }
+        }
+        return turn.webMode == .smart ? "智能搜索 · 本轮无搜索记录" : "只读链接 · 本轮无读取记录"
+    }
+
+    static func sourcesLabel(_ references: [WebReference]) -> String {
+        let cited = references.filter(\.isCited).count
+        return "网页 \(references.count) · " + (cited > 0 ? "引用 \(cited)" : "未引用")
+    }
+}
+
 private struct UsageButton: View {
     let usage: DeepSeekUsage
+    let time: RequestTime?
     @State private var showingDetails = false
 
     var body: some View {
@@ -227,6 +275,10 @@ private struct UsageButton: View {
                 GridRow {
                     Text("输出")
                     Text(usage.completionTokens.formatted())
+                }
+                if let time {
+                    GridRow { Text("发送时间"); Text(time.localTimestamp) }
+                    GridRow { Text("设备时区"); Text(time.offset) }
                 }
                 if let web = usage.serverToolUse {
                     if web.toolSearch > 0 {

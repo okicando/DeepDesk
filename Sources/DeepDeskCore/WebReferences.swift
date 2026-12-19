@@ -9,6 +9,24 @@ public struct WebReference: Identifiable, Equatable, Sendable {
     public private(set) var title: String
     public private(set) var siteName: String?
     public private(set) var snippet: String?
+    public private(set) var publicationDate: String?
+
+    // Keep the publisher's calendar day, even when its time zone differs from the device.
+    private static func publicationDay(_ raw: String?) -> String? {
+        guard let raw, raw.utf8.count <= 48 else { return nil }
+        let day = raw.prefix(10)
+        guard let match = day.wholeMatch(of: #/([0-9]{4})-([0-9]{2})-([0-9]{2})/#),
+              let year = Int(match.1), year > 0, let month = Int(match.2), let date = Int(match.3) else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        guard DateComponents(year: year, month: month, day: date).isValidDate(in: calendar) else { return nil }
+        let suffix = raw.dropFirst(10)
+        if !suffix.isEmpty {
+            let time = #/T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]+)?(?:Z|[+-](?:(?:0[0-9]|1[0-3]):[0-5][0-9]|14:00))/#
+            guard suffix.wholeMatch(of: time) != nil else { return nil }
+        }
+        return String(day)
+    }
 
     public static func destination(_ raw: String) -> URL? {
         guard !raw.contains(where: { $0.isWhitespace || $0 == "\\" }),
@@ -24,6 +42,7 @@ public struct WebReference: Identifiable, Equatable, Sendable {
     static func collect(_ citations: [WebCitation], steps: [WebStep] = []) -> [WebReference] {
         var indices: [URL: Int] = [:]
         var results: [WebReference] = []
+        var conflictingDates = Set<URL>()
 
         func add(_ raw: String, title: String?, source: WebSource? = nil) {
             guard let url = destination(raw) else { return }
@@ -39,6 +58,14 @@ public struct WebReference: Identifiable, Equatable, Sendable {
             }
             if let site = source?.siteName, !site.isEmpty { results[index].siteName = site }
             if let snippet = source?.snippet, !snippet.isEmpty { results[index].snippet = snippet }
+            if let day = publicationDay(source?.publishedAt), !conflictingDates.contains(url) {
+                if let prior = results[index].publicationDate, prior != day {
+                    conflictingDates.insert(url)
+                    results[index].publicationDate = nil
+                } else {
+                    results[index].publicationDate = day
+                }
+            }
         }
 
         for citation in citations { add(citation.url, title: citation.title) }

@@ -31,10 +31,10 @@ final class WorkspaceTests: XCTestCase {
         }
     }
 
-    private func send(_ question: String, retry: Bool = false) async throws -> OfflineChat.Request {
+    private func send(_ question: String, retry: Bool = false, web: WebMode = .off) async throws -> OfflineChat.Request {
         let index = service.requests.count
         if !retry { workspace.draft = question }
-        workspace.send(model: model, thinking: true, retry: retry)
+        workspace.send(model: model, thinking: true, retry: retry, web: web)
         try await waitFor { self.service.requests.count > index }
         let request = service.requests[index]
         XCTAssertEqual(request.messages.last, .init(role: .user, content: question))
@@ -46,6 +46,87 @@ final class WorkspaceTests: XCTestCase {
         request.sink.yield(.finished("stop"))
         request.sink.finish()
         try await waitFor { self.workspace.activeID == nil }
+    }
+
+    private func shanghaiTime(_ utc: String) throws -> RequestTime {
+        let date = try XCTUnwrap(ISO8601DateFormatter().date(from: utc))
+        return RequestTime(date: date, timeZone: try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai")))
+    }
+
+    func testSmartSearchReplaysTheOriginalDateAndRefreshesTimeAfterMidnightAndRelaunch() async throws {
+        let before = try shanghaiTime("2026-12-19T15:59:59Z")
+        let after = try shanghaiTime("2026-12-19T17:14:00Z")
+        var samples = 0
+        let clock: @MainActor () -> RequestTime = {
+            samples += 1
+            return samples == 1 ? before : after
+        }
+        workspace = Workspace(history: history, vault: vault, client: service, requestTime: clock)
+        let first = try await send("今天的日期", web: .smart)
+        XCTAssertEqual(samples, 1)
+        XCTAssertEqual(first.messages.map(\.role), [.system, .latestReminder, .user])
+        try await complete(first, answer: "上一轮的日期")
+        let id = workspace.currentID
+
+        workspace = Workspace(history: history, vault: vault, client: service, requestTime: clock)
+        workspace.select(id)
+        XCTAssertEqual(samples, 1)
+        let next = try await send("请联网查询现在的北京时间，包括日期和时间，给出来源", web: .smart)
+        XCTAssertEqual(next.web, .smart)
+        XCTAssertEqual(samples, 2)
+        let system = try XCTUnwrap(next.messages.first?.content)
+        XCTAssertTrue(system.contains("2026-12-20 01:14:00"))
+        XCTAssertTrue(system.contains("UTC+08:00"))
+        XCTAssertEqual(Array(next.messages.dropFirst()), [
+            .init(role: .latestReminder, content: "2026-12-19,星期六,,App,中文"),
+            .init(role: .user, content: "今天的日期"),
+            .init(role: .assistant, content: "上一轮的日期"),
+            .init(role: .latestReminder, content: "2026-12-20,星期日,,App,中文"),
+            .init(role: .user, content: "请联网查询现在的北京时间，包括日期和时间，给出来源")
+        ])
+        try await complete(next, answer: "本轮的日期")
+        let saved = try XCTUnwrap(history.load().first)
+        XCTAssertEqual(saved.turns.compactMap { $0.requestTime?.date }, [before.date, after.date])
+        XCTAssertFalse(saved.markdown.contains(before.reminder))
+        XCTAssertFalse(saved.markdown.contains(after.reminder))
+    }
+
+    func testRegeneratingACompletedReplyReplacesItsRequestTime() async throws {
+        let before = try shanghaiTime("2026-12-19T15:59:59Z")
+        let after = try shanghaiTime("2026-12-19T16:00:01Z")
+        var samples = 0
+        workspace = Workspace(history: history, vault: vault, client: service, requestTime: {
+            samples += 1
+            return samples == 1 ? before : after
+        })
+        let first = try await send("现在几点")
+        try await complete(first, answer: "旧答案")
+        let retry = try await send("现在几点", retry: true)
+        XCTAssertEqual(samples, 2)
+        XCTAssertEqual(Array(retry.messages.dropFirst()), [
+            .init(role: .latestReminder, content: after.reminder), .init(role: .user, content: "现在几点")
+        ])
+        XCTAssertTrue(try XCTUnwrap(retry.messages.first?.content).contains("2026-12-20 00:00:01"))
+        try await complete(retry, answer: "新答案")
+        let turns = try XCTUnwrap(history.load().first?.turns)
+        XCTAssertEqual(turns.map(\.answer), ["新答案"])
+        XCTAssertEqual(turns.first?.requestTime?.date, after.date)
+    }
+
+    func testSwitchingToProUsesTheDeviceClockWithoutFlashReminders() async throws {
+        let now = try shanghaiTime("2026-12-19T17:14:00Z")
+        workspace = Workspace(history: history, vault: vault, client: service, requestTime: { now })
+        let first = try await send("第一条")
+        try await complete(first, answer: "收到")
+        workspace.draft = "今天的日期"
+        workspace.send(model: "deepseek-v4-pro", thinking: false)
+        try await waitFor { self.service.requests.count == 2 }
+        let pro = service.requests[1]
+        XCTAssertEqual(pro.messages.map(\.role), [.system, .user, .assistant, .user])
+        let system = try XCTUnwrap(pro.messages.first?.content)
+        XCTAssertTrue(system.contains("2026-12-20 01:14:00"))
+        XCTAssertTrue(system.contains("UTC+08:00"))
+        try await complete(pro, answer: "本轮日期")
     }
 
     func testExistingImportTitlesAreRepairedWithoutRewritingArchiveOrRenames() async throws {
@@ -108,13 +189,15 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertTrue(chat.markdown.contains("1. <" + url + ">"))
         XCTAssertFalse(chat.markdown.contains("opaque-fixture"))
         XCTAssertFalse(chat.markdown.contains("核对"))
-        XCTAssertNil(chat.context(asking: "问题", includeWebHistory: false)[2].serverToolCalls)
+        XCTAssertNil(chat.context(asking: "问题", includeFlashExtensions: false)[2].serverToolCalls)
         restored.draft = "请引用原文"
         restored.send(model: model, thinking: false)
         try await waitFor { self.service.requests.count == 2 }
         let second = service.requests[1]
         XCTAssertEqual(second.web, .off)
-        XCTAssertEqual(second.messages[2], .init(role: .assistant, content: "已查。", serverToolCalls: [step]))
+        XCTAssertEqual(second.messages.filter { $0.role == .assistant }, [
+            .init(role: .assistant, content: "已查。", serverToolCalls: [step])
+        ])
         restored.stop()
     }
 
@@ -191,7 +274,7 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(workspace.current, offline.current)
         XCTAssertTrue(service.requests.isEmpty)
         let retry = try await send(question, retry: true)
-        XCTAssertEqual(Array(retry.messages.dropFirst()), [.init(role: .user, content: question)])
+        XCTAssertEqual(retry.messages.map(\.role), [.system, .latestReminder, .user])
         try await complete(retry, answer: "合计 30 元")
         let saved = try XCTUnwrap(history.load().first)
         XCTAssertEqual(saved.id, offline.currentID)
@@ -374,15 +457,23 @@ final class WorkspaceTests: XCTestCase {
     }
 
     func testTemporaryChatStaysInMemoryAndCancelsOnExit() async throws {
+        let now = try shanghaiTime("2026-12-19T17:14:00Z")
+        workspace = Workspace(history: history, vault: vault, client: service, requestTime: { now })
         workspace.select(temporary: true)
         workspace.draft = "临时草稿"
         workspace.flushDrafts()
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
-        let first = try await send("临时提问")
+        let first = try await send("现在的北京时间")
+        XCTAssertTrue(try XCTUnwrap(first.messages.first?.content).contains("2026-12-20 01:14:00"))
         try await complete(first, answer: "临时回答")
         XCTAssertEqual(workspace.current?.turns.first?.answer, "临时回答")
+        XCTAssertEqual(workspace.current?.turns.first?.requestTime?.date, now.date)
         let next = try await send("临时追问")
-        XCTAssertEqual(next.messages.dropFirst(2).first, .init(role: .assistant, content: "临时回答"))
+        XCTAssertEqual(Array(next.messages.dropFirst()), [
+            .init(role: .latestReminder, content: now.reminder), .init(role: .user, content: "现在的北京时间"),
+            .init(role: .assistant, content: "临时回答"),
+            .init(role: .latestReminder, content: now.reminder), .init(role: .user, content: "临时追问")
+        ])
         workspace.select()
         try await waitFor { self.service.cancellations == 1 }
         XCTAssertNil(workspace.activeID)
@@ -401,7 +492,8 @@ final class WorkspaceTests: XCTestCase {
         try await waitFor { self.workspace.activeID == nil }
 
         let next = try await send("解释第 8 条")
-        XCTAssertEqual(Array(next.messages.dropFirst()), [
+        XCTAssertEqual(next.messages.map(\.role), [.system, .latestReminder, .user, .assistant, .latestReminder, .user])
+        XCTAssertEqual(next.messages.filter { $0.role == .user || $0.role == .assistant }, [
             .init(role: .user, content: "原文是什么"), .init(role: .assistant, content: "第 8 条"),
             .init(role: .user, content: "解释第 8 条")
         ])
@@ -421,7 +513,8 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(workspace.current?.turns.last?.notice, DeepSeekError.http(429).localizedDescription)
         workspace.draft = "下次再问"
         let retry = try await send("请核对", retry: true)
-        XCTAssertEqual(retry.messages, failed.messages)
+        XCTAssertEqual(retry.messages.map(\.role), [.system, .latestReminder, .user])
+        XCTAssertEqual(retry.messages.last, failed.messages.last)
         try await complete(retry, answer: "已核对")
         XCTAssertEqual(workspace.draft, "下次再问")
         XCTAssertEqual(workspace.current?.turns.count, 1)
@@ -514,9 +607,9 @@ final class WorkspaceTests: XCTestCase {
             XCTAssertNotNil(turn.notice)
             chat.turns.append(turn)
         }
-        XCTAssertEqual(Array(chat.context(asking: "再问").dropFirst()), [
-            .init(role: .user, content: "再问")
-        ])
+        let messages = chat.context(asking: "再问")
+        XCTAssertEqual(messages.map(\.role), [.system, .latestReminder, .user])
+        XCTAssertEqual(messages.last, .init(role: .user, content: "再问"))
     }
 
     func testHistoryGroupsUseCalendarBoundariesThroughDaylightSavingTime() async throws {

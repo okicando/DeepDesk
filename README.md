@@ -73,7 +73,11 @@ open build/mac/Build/Products/Release/DeepDesk.app
 | 智能搜索 | 模型按需搜索或阅读链接。与「深度思考」同时开启时，模型可分步搜索、打开结果并在网页内查找。 |
 | 只读链接 | 仅允许读取当前提问中的网址。服务端最多考虑前 10 个不同的网址，具体读取哪些由模型决定。 |
 
-搜索和网页读取由 DeepSeek 服务端执行，是否调用由模型决定。回答带来源时，可点「网页来源」区分「回答引用」和「其他网页」。客户端不会为展示来源自动访问第三方网站。点引用角标或来源列表中的条目会打开外部网页，请先核对域名。详见 [DeepSeek 联网工具文档](https://api-docs.deepseek.com/zh-cn/guides/web_tools/)。
+搜索和网页读取由 DeepSeek 服务端执行。按[官方联网工具说明](https://api-docs.deepseek.com/zh-cn/guides/web_tools/)，模型决定何时使用工具。即使明确要求联网，也可能没有发起搜索。「只读链接」不会主动搜索。
+
+- **核对检索**。展开「联网搜索」或「已思考」查看当轮搜索词。回答下方分别标出网页总数和实际引用数，点开可查看来源与可识别的发布日期。开启智能搜索却没收到本轮搜索记录时，会显示「本轮无搜索记录」。旧会话中的网页可能继续被引用。
+- **核对时间**。询问「今天的日期」「现在几点」等问题时，提问下方会标出发送时的设备时间和 UTC 偏移。设备与北京时刻不同时，另列北京时间。其他提问可点回答下方的 token 用量查看发送时间。设备时钟可能有误，网页发布日期也无法证明当前时刻。
+- **访问网页**。客户端不会为展示来源自动加载外部网页。点引用角标或来源列表中的条目会打开外部网页，请先核对域名。
 
 <p align="center">
   <img src="docs/screenshots/thinking-live.png" width="31%" alt="思考预览与检索进度" />
@@ -81,7 +85,7 @@ open build/mac/Build/Products/Release/DeepDesk.app
   <img src="docs/screenshots/web-sources.png" width="31%" alt="网页来源" />
 </p>
 
-上图使用虚构数据演示。点「已思考」可[展开查看各步过程](docs/screenshots/thinking-expanded.png)。
+上图为 0.1.4 的虚构数据演示。点「已思考」可[展开查看各步过程](docs/screenshots/thinking-expanded.png)。另见 0.1.5 的[发送时间与搜索状态](docs/screenshots/time-no-search.png)、[搜索词](docs/screenshots/time-search.png)和[网页发布日期](docs/screenshots/time-sources.png)模拟示例。
 
 ### 公式阅读
 
@@ -100,8 +104,9 @@ open build/mac/Build/Products/Release/DeepDesk.app
 | API Key | 存入系统钥匙串，作为请求凭据仅发往 `https://api.deepseek.com`。移除本机密钥不会撤销平台上的密钥。不要把密钥贴进提问、源码或 Issue。 |
 | 文件与草稿 | 导入、脱敏、编辑和恢复都不会调用模型。普通会话输入框中的文字，包括确认加入的材料，保存在本机 `Application Support/DeepDesk/drafts.json`，**未做应用层加密**。疑似含有 API Key 的草稿暂停保存。未发送草稿不会出现在导出的聊天记录里。 |
 | 对话请求 | 发送系统提示、当前问题和本对话中成功完成的历史问答。失败或中断的轮次、最终一步的思考文本不回传。没有自建日志服务或广告 SDK。 |
+| 设备时间 | 每次发送或重新生成都会提供设备当前日期和 UTC 偏移。Flash 还按[官方格式](https://api-docs.deepseek.com/zh-cn/guides/latest_reminder/)携带对应轮次的日期、星期、平台和语言，地点留空。识别到询问日期或时间时，额外提供具体时刻和北京时间。应用不请求定位权限。 |
 | 联网历史 | Flash 追问会回传已完成轮次的 `server_tool_calls`，含工具步骤中的思考、结果及可用的网页签名，供 DeepSeek 恢复曾读过的网页。**关闭联网后仍会回传这些历史信息**。如需隔离此前的网页内容，请新建对话。Pro 只回传文本问答。 |
-| 普通历史 | 在应用的 `Application Support/DeepDesk/conversations.json` 保存提问、答复、思考过程、联网步骤、来源、网页签名和用量等，设有文件权限和排除备份标记，**未做应用层加密**。设置中可清除本机对话与草稿。 |
+| 普通历史 | 在应用的 `Application Support/DeepDesk/conversations.json` 保存提问、发送时间与时区偏移、答复、思考过程、联网步骤、来源、网页签名和用量等，设有文件权限和排除备份标记，**未做应用层加密**。设置中可清除本机对话与草稿。 |
 | 导出与复制 | Markdown 导出含标题、问答、模型、异常提示和引用网址，省略思考过程、工具签名与密钥配置。导出文件和剪贴板由用户管理。删除对话不会删除外部副本或服务商已接收的数据。 |
 
 涉及委托人、客户、交易或未公开信息时，先确认材料可交由第三方模型处理。开启联网前，请检查提问和历史中可能被用于检索的敏感信息，不要粘贴含临时访问凭证的链接。脱敏工具不提供合规保证。模型输出仅作工作辅助，请由具备相应资质的人员复核重要结论。

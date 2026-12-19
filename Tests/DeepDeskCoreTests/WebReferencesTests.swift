@@ -34,6 +34,37 @@ final class WebReferencesTests: XCTestCase {
         XCTAssertEqual(references[1].snippet, "资料一")
     }
 
+    func testPublicationDayStaysInSourceZoneAcrossArchiveAndCitationMerge() throws {
+        var turn = Turn(question: "今天日期", model: "deepseek-flash", thinking: false, web: .smart)
+        turn.webCitations = [cite(b, 1), cite(a, 2)]
+        turn.webSteps = [WebStep(index: 0, calls: [
+            WebCall(index: 0, id: "s", type: "deepseek_web_search", kind: "search",
+                    action: WebAction(type: "search"), status: "completed", sources: [
+                        WebSource(url: a, publishedAt: "2026-07-13T23:59:59.123-07:00"),
+                        WebSource(url: a), WebSource(url: c, publishedAt: "2024-02-29T00:00:00Z")
+                    ]),
+            WebCall(index: 1, id: "r", type: "deepseek_read_url", kind: "read_link",
+                    action: WebAction(type: "read_link", url: b), status: "completed",
+                    page: WebSource(url: b, publishedAt: "2026-12-20"))
+        ])]
+        let saved = try JSONDecoder().decode(Turn.self, from: JSONEncoder().encode(turn))
+        XCTAssertEqual(saved.webReferences.map(\.publicationDate), ["2026-12-20", "2026-07-13", "2024-02-29"])
+    }
+
+    func testPublicationDayIgnoresMissingMalformedOrConflictingMetadata() {
+        let invalid: [String?] = [
+            nil, "", "今天", "2026-02-29", "2026-07-13 其他文字", "2026-12-20T24:00:00Z", "2026-12-20T12:34:56+25:00"
+        ]
+        let sources = invalid.enumerated().map {
+            WebSource(url: a + "/\($0.offset)", title: "2026-07-13 黄历", publishedAt: $0.element)
+        } + ["2026-07-13", "2026-12-20", "2026-12-20"].map { WebSource(url: b, publishedAt: $0) }
+        let call = WebCall(index: 0, id: "s", type: "deepseek_web_search", kind: "search",
+                           action: WebAction(type: "search"), status: "completed", sources: sources)
+        let references = WebReference.collect([], steps: [WebStep(index: 0, calls: [call])])
+        XCTAssertEqual(references.count, invalid.count + 1)
+        XCTAssertTrue(references.allSatisfy { $0.publicationDate == nil })
+    }
+
     func testScalarPositionsAndRepeatedSourcesKeepTheSameNumbers() throws {
         let source = "😀数据。结论。"
         let citations = [cite(a, 4), cite(a, 4), cite(b, 4), cite(a, 7, start: 4)]
