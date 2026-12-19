@@ -1,3 +1,4 @@
+import Security
 import XCTest
 import os
 @testable import DeepDeskCore
@@ -94,6 +95,56 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertNil(vault.key)
     }
 
+    func testDeniedKeychainReadPreservesDraftUntilExplicitResend() async throws {
+        let question = "核对交付期限"
+        workspace.draft = question
+        vault.readError = .system(errSecAuthFailed)
+        workspace.send(model: model, thinking: false)
+        XCTAssertEqual(workspace.errorMessage, "未获得钥匙串访问授权。")
+        XCTAssertFalse(workspace.showSettings)
+        XCTAssertEqual(workspace.draft, question)
+        XCTAssertNil(workspace.activeID)
+        XCTAssertTrue(workspace.chats.isEmpty)
+        XCTAssertTrue(try history.load().isEmpty)
+        XCTAssertTrue(service.requests.isEmpty)
+
+        workspace.errorMessage = nil
+        vault.readError = nil
+        workspace.send(model: model, thinking: false)
+        try await waitFor { !self.service.requests.isEmpty }
+        let request = try XCTUnwrap(service.requests.first)
+        XCTAssertEqual(request.messages.last, .init(role: .user, content: question))
+        try await complete(request, answer: "两周")
+        XCTAssertEqual(service.requests.count, 1)
+        XCTAssertTrue(workspace.draft.isEmpty)
+        XCTAssertEqual(try history.load().first?.turns.map(\.question), [question])
+    }
+
+    func testOfflineFailureSurvivesRestartAndExplicitRetryReplacesIt() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [DisconnectedProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let offline = Workspace(history: history, vault: vault, client: DeepSeekClient(session: session))
+        let question = "汇总季度支出"
+        offline.draft = question
+        offline.send(model: model, thinking: true)
+        try await waitFor { offline.activeID == nil }
+        XCTAssertEqual(offline.current?.turns.last?.notice, DeepSeekError.network.localizedDescription)
+
+        // The lazy workspace opens the same history with the controllable chat service.
+        workspace.select(offline.currentID)
+        XCTAssertEqual(workspace.current, offline.current)
+        XCTAssertTrue(service.requests.isEmpty)
+        let retry = try await send(question, retry: true)
+        XCTAssertEqual(Array(retry.messages.dropFirst()), [.init(role: .user, content: question)])
+        try await complete(retry, answer: "合计 30 元")
+        let saved = try XCTUnwrap(history.load().first)
+        XCTAssertEqual(saved.id, offline.currentID)
+        XCTAssertEqual(saved.turns.map(\.answer), ["合计 30 元"])
+        XCTAssertNil(saved.turns.last?.notice)
+    }
+
     func testBalanceUsesEnteredOrStoredKeyWithoutChangingIt() async throws {
         _ = try await workspace.checkBalance(using: "  preview-key\n")
         _ = try await workspace.checkBalance(using: "  ")
@@ -133,6 +184,37 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertNil(turn.notice)
         let data = try Data(contentsOf: directory.appending(path: "conversations.json"))
         XCTAssertFalse(String(decoding: data, as: UTF8.self).contains(try XCTUnwrap(vault.key)))
+    }
+
+    func testExistingChatsKeepDraftsSeparateAndOutOfSavedHistory() async throws {
+        let first = try await send("第一份纪要")
+        try await complete(first, answer: "已记录")
+        let firstID = workspace.currentID
+        workspace.draft = "first-private-draft"
+        workspace.select()
+        XCTAssertTrue(workspace.draft.isEmpty)
+
+        let second = try await send("第二份纪要")
+        try await complete(second, answer: "已核对")
+        let secondID = workspace.currentID
+        workspace.draft = "second-private-draft"
+        workspace.select(firstID)
+        XCTAssertEqual(workspace.draft, "first-private-draft")
+        workspace.select(secondID)
+        XCTAssertEqual(workspace.draft, "second-private-draft")
+
+        // Force a normal history write while both drafts exist.
+        workspace.rename(secondID, to: "已复核纪要")
+        let saved = try String(contentsOf: directory.appending(path: "conversations.json"), encoding: .utf8)
+        XCTAssertFalse(saved.contains("private-draft"))
+        let reopened = Workspace(history: history, vault: vault, client: service)
+        XCTAssertEqual(reopened.chats, workspace.chats)
+        for id in [firstID, secondID] {
+            reopened.select(id)
+            XCTAssertEqual(reopened.current?.id, id)
+            XCTAssertTrue(reopened.draft.isEmpty)
+        }
+        XCTAssertEqual(service.requests.count, 2)
     }
 
     func testBlankDraftSurvivesVisitsToHistoryAndTemporaryChat() async throws {
@@ -293,9 +375,22 @@ final class WorkspaceTests: XCTestCase {
 
 private final class MemoryVault: KeyStore {
     var key: String? = "fixture-key"
-    func read() -> String? { key }
+    var readError: LocalKeychainError?
+    func read() throws -> String? {
+        if let readError { throw readError }
+        return key
+    }
     func save(_ key: String) { self.key = key }
     func remove() { key = nil }
+}
+
+private final class DisconnectedProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+    }
+    override func stopLoading() {}
 }
 
 private final class OfflineChat: ChatService {

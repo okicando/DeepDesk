@@ -2,6 +2,15 @@ import XCTest
 @testable import DeepDeskCore
 
 final class MathTests: XCTestCase {
+    func testConsecutiveEquationStepsKeepSeparateSources() {
+        let steps = ["x+7=19", "x=19-7=12"]
+        for (open, close) in [("[", "]"), (#"\["#, #"\]"#)] {
+            let answer = steps.map { "\(open)\n\($0)\n\(close)" }.joined(separator: "\n")
+            let blocks = AnswerBlock.parse(answer)
+            XCTAssertEqual(blocks.map(\.kind), steps.map { .formula(source: $0, expression: .text($0)) })
+        }
+    }
+
     func testDisplaysWithoutBracketLines() {
         let formula = #"\text{增长率} = \frac{A-B}{B} \times 100\%"#
         for (start, end) in [(#"\["#, #"\]"#), ("$$", "$$"), ("[", "]")] {
