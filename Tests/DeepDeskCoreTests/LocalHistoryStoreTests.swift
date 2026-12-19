@@ -32,6 +32,37 @@ final class LocalHistoryStoreTests: XCTestCase {
         XCTAssertEqual(try store.load(), [])
     }
 
+    func testDraftsUseIndependentProtectedArchive() throws {
+        let drafts = store.draftStore(for: String.self)
+        let draftFile = directory.appending(path: "drafts.json")
+        try drafts.save(["草稿一"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        let attributes = try FileManager.default.attributesOfItem(atPath: draftFile.path)
+        XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+        XCTAssertEqual(try draftFile.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+        try store.save(["已发送"])
+        XCTAssertEqual(try store.draftStore(for: String.self).load(), ["草稿一"])
+        try drafts.save([])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: draftFile.path))
+        XCTAssertEqual(try store.load(), ["已发送"])
+    }
+
+    func testCorruptDraftsSurviveAutosaveButNotExplicitDiscard() throws {
+        try store.save(["原始记录"])
+        let drafts = store.draftStore(for: String.self)
+        let draftFile = directory.appending(path: "drafts.json")
+        let damaged = Data("incomplete".utf8)
+        try damaged.write(to: draftFile)
+        XCTAssertThrowsError(try drafts.load())
+        XCTAssertThrowsError(try drafts.save(["未发送"]))
+        XCTAssertThrowsError(try drafts.save([]))
+        XCTAssertEqual(try Data(contentsOf: draftFile), damaged)
+        try store.discardDrafts()
+        try store.discardDrafts()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: draftFile.path))
+        XCTAssertEqual(try store.load(), ["原始记录"])
+    }
+
     func testUnreadableArchiveSurvivesWritesAndClear() throws {
         try store.save(["原始记录"])
         for damaged in [Data(), Data("[\"unfinished".utf8), Data("[123]".utf8)] {

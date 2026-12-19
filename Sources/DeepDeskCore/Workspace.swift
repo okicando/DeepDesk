@@ -25,6 +25,11 @@ public final class Workspace {
     public var errorMessage: String?
 
     private var drafts: [UUID: String] = [:]
+    private var temporaryDraft = ""
+    @ObservationIgnored private var draftWrite: Task<Void, Never>?
+    @ObservationIgnored private var draftsChanged = false
+    @ObservationIgnored private var draftsLoaded = false
+    @ObservationIgnored private var excludedDrafts: Set<UUID> = []
     private var temporaryChat: Conversation?
     private var unsentID: UUID?
     // Stream every delta into this buffer. Only the periodic UI snapshot is observed.
@@ -40,8 +45,21 @@ public final class Workspace {
     }
 
     public var draft: String {
-        get { drafts[currentID] ?? "" }
-        set { drafts[currentID] = newValue.isEmpty ? nil : newValue }
+        get { temporary ? temporaryDraft : (drafts[currentID] ?? "") }
+        set {
+            if temporary {
+                temporaryDraft = newValue
+                return
+            }
+            guard newValue != draft else { return }
+            drafts[currentID] = newValue.isEmpty ? nil : newValue
+            if newValue.isEmpty || (excludedDrafts.contains(currentID) && !Self.looksLikeKey(newValue)) {
+                excludedDrafts.remove(currentID)
+            }
+            draftsChanged = true
+            if newValue.isEmpty { flushDrafts() }
+            else { scheduleDraftSave() }
+        }
     }
 
     public convenience init() {
@@ -62,6 +80,7 @@ public final class Workspace {
             }
             chats = restored
             historyLoaded = true
+            restoreDrafts()
         } catch { errorMessage = error.localizedDescription }
         do { configured = try vault.read() != nil }
         catch { errorMessage = error.localizedDescription }
@@ -99,18 +118,23 @@ public final class Workspace {
         if self.temporary {
             if activeID == currentID { stop() }
             temporaryChat = nil
-            drafts[currentID] = nil
+            temporaryDraft = ""
         } else if current == nil {
             if id == nil && !temporary {
-                drafts[currentID] = nil
+                draft = ""
                 unsentID = nil
             } else {
                 unsentID = draft.isEmpty ? nil : currentID
             }
         }
+        if temporary { flushDrafts() }
         self.temporary = temporary
         currentID = id ?? (temporary ? UUID() : unsentID ?? UUID())
         if currentID == unsentID { unsentID = nil }
+        if !temporary && !drafts.isEmpty {
+            draftsChanged = true
+            flushDrafts()
+        }
     }
 
     public func delete(_ id: UUID) {
@@ -119,16 +143,33 @@ public final class Workspace {
         guard persist(retained) else { return }
         chats = retained
         drafts[id] = nil
-        if currentID == id { select() }
+        excludedDrafts.remove(id)
+        if currentID == id {
+            currentID = unsentID ?? UUID()
+            unsentID = nil
+        }
+        draftsChanged = true
+        flushDrafts()
     }
 
     public func clearAll() {
         stop()
         guard persist([]) else { return }
         chats = []
+        draftWrite?.cancel()
+        draftWrite = nil
         drafts = [:]
+        excludedDrafts = []
+        draftsChanged = false
         unsentID = nil
         select()
+        do {
+            try history.discardDrafts()
+            draftsLoaded = true
+        } catch {
+            draftsLoaded = false
+            errorMessage = "未能清除本机草稿，请检查文件权限后重试。"
+        }
     }
 
     public func rename(_ id: UUID, to proposed: String) {
@@ -163,6 +204,11 @@ public final class Workspace {
             key = stored
         } catch { errorMessage = error.localizedDescription; return }
         guard !prompt.contains(key) else {
+            if !temporary && !retry {
+                excludedDrafts.insert(currentID)
+                draftsChanged = true
+                flushDrafts()
+            }
             errorMessage = "输入中含有已保存的 API Key，请移除后再发送。"
             return
         }
@@ -235,6 +281,82 @@ public final class Workspace {
             bufferedTurn = nil
             activeID = nil
             generation = nil
+        }
+    }
+}
+
+extension Workspace {
+    // A count of zero identifies the one new conversation that has no history yet.
+    // If sending advanced history just before a crash, ignore the stale draft.
+    private struct SavedDraft: Codable {
+        let id: UUID
+        let text: String
+        let turnCount: Int
+        let selected: Bool
+    }
+
+    private func restoreDrafts() {
+        do {
+            let entries = try history.draftStore(for: SavedDraft.self).load()
+            var selected: UUID?
+            for entry in entries where !entry.text.isEmpty {
+                let count = chats.first { $0.id == entry.id }?.turns.count
+                if entry.turnCount == 0, count == nil, unsentID == nil {
+                    unsentID = entry.id
+                } else if count != entry.turnCount {
+                    continue
+                }
+                drafts[entry.id] = entry.text
+                if entry.selected { selected = entry.id }
+            }
+            if let id = selected ?? unsentID {
+                currentID = id
+                if id == unsentID { unsentID = nil }
+            }
+            draftsLoaded = true
+        } catch {
+            errorMessage = "无法读取本机草稿。已保留原文件，暂停自动保存草稿。"
+        }
+    }
+
+    private static func looksLikeKey(_ text: String) -> Bool {
+        text.range(of: #"(?<![a-zA-Z0-9_])sk-[a-zA-Z0-9_-]{12,}"#, options: .regularExpression) != nil
+    }
+
+    private func scheduleDraftSave() {
+        draftWrite?.cancel()
+        draftWrite = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(350)) }
+            catch { return }
+            self?.flushDrafts()
+        }
+    }
+
+    /// Called on the main actor when editing pauses, the app backgrounds or the window closes.
+    public func flushDrafts() {
+        draftWrite?.cancel()
+        draftWrite = nil
+        guard draftsLoaded, draftsChanged else { return }
+        var entries: [SavedDraft] = []
+        for (id, text) in drafts {
+            // Never read the Keychain during autosave. A likely pasted credential
+            // stays in memory, and only this draft is excluded from the archive.
+            if Self.looksLikeKey(text) {
+                if excludedDrafts.insert(id).inserted {
+                    errorMessage = "草稿疑似含有 API Key，已暂停保存这份草稿。请移除密钥。"
+                }
+                continue
+            }
+            if excludedDrafts.contains(id) { continue }
+            let count = chats.first { $0.id == id }?.turns.count
+            guard count != nil || id == unsentID || id == currentID else { continue }
+            entries.append(SavedDraft(id: id, text: text, turnCount: count ?? 0, selected: id == currentID))
+        }
+        do {
+            try history.draftStore(for: SavedDraft.self).save(entries)
+            draftsChanged = false
+        } catch {
+            errorMessage = "草稿未能保存到本机，请在退出前保留副本。"
         }
     }
 }

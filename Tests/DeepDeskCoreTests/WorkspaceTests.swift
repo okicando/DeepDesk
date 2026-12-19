@@ -160,7 +160,11 @@ final class WorkspaceTests: XCTestCase {
     }
 
     func testStreamingAndRestartPersistUsageButKeepKeyOutOfHistory() async throws {
-        let request = try await send("复核金额\n已收款 10 元")
+        let question = "复核金额\n已收款 10 元"
+        workspace.draft = question
+        workspace.flushDrafts()
+        XCTAssertEqual(Workspace(history: history, vault: vault, client: service).draft, question)
+        let request = try await send(question)
         XCTAssertEqual(request.key, vault.key)
         XCTAssertEqual(request.model, model)
         XCTAssertTrue(request.thinking)
@@ -175,8 +179,11 @@ final class WorkspaceTests: XCTestCase {
         request.sink.yield(.usage(usage))
         try await complete(request, answer: " 10 元")
 
+        workspace.flushDrafts()
         let restored = Workspace(history: history, vault: vault, client: service)
+        XCTAssertTrue(restored.draft.isEmpty)
         restored.select(workspace.currentID)
+        XCTAssertTrue(restored.draft.isEmpty)
         XCTAssertEqual(restored.current, workspace.current)
         let turn = try XCTUnwrap(restored.current?.turns.first)
         XCTAssertEqual(turn.answer, "共计 10 元")
@@ -205,16 +212,83 @@ final class WorkspaceTests: XCTestCase {
 
         // Force a normal history write while both drafts exist.
         workspace.rename(secondID, to: "已复核纪要")
+        workspace.flushDrafts()
         let saved = try String(contentsOf: directory.appending(path: "conversations.json"), encoding: .utf8)
         XCTAssertFalse(saved.contains("private-draft"))
         let reopened = Workspace(history: history, vault: vault, client: service)
         XCTAssertEqual(reopened.chats, workspace.chats)
-        for id in [firstID, secondID] {
+        XCTAssertEqual(reopened.currentID, secondID)
+        XCTAssertEqual(reopened.draft, "second-private-draft")
+        for (id, text) in [(firstID, "first-private-draft"), (secondID, "second-private-draft")] {
             reopened.select(id)
             XCTAssertEqual(reopened.current?.id, id)
-            XCTAssertTrue(reopened.draft.isEmpty)
+            XCTAssertEqual(reopened.draft, text)
+            XCTAssertFalse(try XCTUnwrap(reopened.current?.markdown).contains("private-draft"))
         }
         XCTAssertEqual(service.requests.count, 2)
+    }
+
+    func testUnsentFirstMessageRestoresVerbatimUntilErased() async throws {
+        let text = "  待核对\n\n第二项 📄\n"
+        workspace.draft = text
+        workspace.flushDrafts()
+        let reopened = Workspace(history: history, vault: vault, client: service)
+        XCTAssertNil(reopened.current)
+        XCTAssertEqual(reopened.draft, text)
+        XCTAssertTrue(try history.load().isEmpty)
+
+        reopened.draft = ""
+        reopened.flushDrafts()
+        XCTAssertTrue(Workspace(history: history, vault: vault, client: service).draft.isEmpty)
+        XCTAssertTrue(service.requests.isEmpty)
+    }
+
+    func testIdleAutosaveAndImmediateSwitchToTemporaryUseOnlyTheOrdinaryDraft() async throws {
+        workspace.draft = "旧内容"
+        workspace.draft = "新内容"
+        let file = directory.appending(path: "drafts.json")
+        try await waitFor { FileManager.default.fileExists(atPath: file.path) }
+        XCTAssertEqual(Workspace(history: history, vault: vault, client: service).draft, "新内容")
+        workspace.draft = "退出前的最后修改"
+        workspace.select(temporary: true)
+        workspace.draft = "temporary-only"
+        let reopened = Workspace(history: history, vault: vault, client: service)
+        XCTAssertEqual(reopened.draft, "退出前的最后修改")
+        XCTAssertFalse(reopened.temporary)
+        XCTAssertTrue(service.requests.isEmpty)
+    }
+
+    func testDeletingSelectedHistoryPreservesUnsentNewChat() async throws {
+        let first = try await send("可删除")
+        try await complete(first, answer: "收到")
+        let id = workspace.currentID
+        workspace.select()
+        workspace.draft = "待办"
+        workspace.select(id)
+        workspace.delete(id)
+        XCTAssertEqual(workspace.draft, "待办")
+        XCTAssertEqual(Workspace(history: history, vault: vault, client: service).draft, "待办")
+    }
+
+    func testPastedKeySkipsOnlyItsOwnDraftAndEditingResumesSaving() async throws {
+        let first = try await send("已有对话")
+        try await complete(first, answer: "已记录")
+        let id = workspace.currentID
+        workspace.draft = "另一份草稿"
+        workspace.select()
+        let key = "sk-" + String(repeating: "a", count: 24)
+        workspace.draft = "示例 " + key
+        workspace.flushDrafts()
+        XCTAssertTrue(workspace.draft.contains(key))
+        XCTAssertTrue(workspace.errorMessage?.contains("暂停保存") == true)
+        let saved = try String(contentsOf: directory.appending(path: "drafts.json"), encoding: .utf8)
+        XCTAssertFalse(saved.contains(key))
+        let restored = Workspace(history: history, vault: vault, client: service)
+        restored.select(id)
+        XCTAssertEqual(restored.draft, "另一份草稿")
+        workspace.draft = "task-123456789012345"
+        workspace.flushDrafts()
+        XCTAssertEqual(Workspace(history: history, vault: vault, client: service).draft, workspace.draft)
     }
 
     func testBlankDraftSurvivesVisitsToHistoryAndTemporaryChat() async throws {
@@ -227,17 +301,29 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertTrue(workspace.draft.isEmpty)
         workspace.select(temporary: true)
         XCTAssertTrue(workspace.draft.isEmpty)
-        workspace.draft = "临时材料"
+        workspace.draft = "temporary-private-draft"
+        workspace.flushDrafts()
+        let archive = try String(contentsOf: directory.appending(path: "drafts.json"), encoding: .utf8)
+        XCTAssertFalse(archive.contains("temporary-private-draft"))
+        let reopened = Workspace(history: history, vault: vault, client: service)
+        XCTAssertFalse(reopened.temporary)
+        if reopened.current != nil { reopened.select() }
+        XCTAssertEqual(reopened.draft, "未发送的材料")
         workspace.select()
         XCTAssertEqual(workspace.draft, "未发送的材料")
         XCTAssertNil(workspace.current)
         workspace.select()
         XCTAssertTrue(workspace.draft.isEmpty)
+        workspace.flushDrafts()
+        XCTAssertTrue(Workspace(history: history, vault: vault, client: service).draft.isEmpty)
         XCTAssertEqual(try history.load().count, 1)
     }
 
     func testTemporaryChatStaysInMemoryAndCancelsOnExit() async throws {
         workspace.select(temporary: true)
+        workspace.draft = "临时草稿"
+        workspace.flushDrafts()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
         let first = try await send("临时提问")
         try await complete(first, answer: "临时回答")
         XCTAssertEqual(workspace.current?.turns.first?.answer, "临时回答")
@@ -287,6 +373,10 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(workspace.current?.turns.count, 1)
         XCTAssertNil(workspace.current?.turns.last?.notice)
         XCTAssertEqual(try history.load().first?.turns.last?.answer, "已核对")
+        workspace.flushDrafts()
+        let reopened = Workspace(history: history, vault: vault, client: service)
+        reopened.select(workspace.currentID)
+        XCTAssertEqual(reopened.draft, "下次再问")
     }
 
     func testSwitchingKeepsReplyBoundToOriginalChatAndStopPreventsLateWrites() async throws {
@@ -321,13 +411,27 @@ final class WorkspaceTests: XCTestCase {
         workspace.rename(id, to: "  合同甲  ")
         workspace.rename(id, to: "  ")
         XCTAssertEqual(try history.load().first?.title, "合同甲")
+        workspace.draft = "kept-draft"
         workspace.select()
         _ = try await send("还在分析")
+        workspace.draft = "deleted-draft"
+        workspace.flushDrafts()
         workspace.delete(workspace.currentID)
         try await waitFor { self.service.cancellations == 1 }
         XCTAssertEqual(try history.load().map(\.id), [id])
         XCTAssertNil(workspace.current)
+        workspace.flushDrafts()
+        let file = directory.appending(path: "drafts.json")
+        XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains("deleted-draft"))
+        let reopened = Workspace(history: history, vault: vault, client: service)
+        reopened.select(id)
+        XCTAssertEqual(reopened.draft, "kept-draft")
+        workspace.draft = "new-draft"
+        workspace.flushDrafts()
         workspace.clearAll()
+        workspace.flushDrafts()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertTrue(Workspace(history: history, vault: vault, client: service).draft.isEmpty)
         XCTAssertTrue(try history.load().isEmpty)
         XCTAssertTrue(workspace.configured)
         XCTAssertNotNil(vault.key)

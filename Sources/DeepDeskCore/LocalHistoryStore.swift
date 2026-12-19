@@ -1,13 +1,32 @@
+import Darwin
 import Foundation
 
 /// An app-owned directory is required. Call load and save on the same serial executor.
 public struct LocalHistoryStore<Item: Codable>: Sendable {
-    private let directory: URL
-    private var file: URL { directory.appending(path: "conversations.json") }
+    private let file: URL
+    private var directory: URL { file.deletingLastPathComponent() }
+    private var draftFile: URL { directory.appending(path: "drafts.json") }
 
     public init(directory: URL? = nil) {
-        self.directory = directory ?? URL.applicationSupportDirectory
+        let folder = directory ?? URL.applicationSupportDirectory
             .appending(path: "DeepDesk", directoryHint: .isDirectory)
+        file = folder.appending(path: "conversations.json")
+    }
+
+    private init(file: URL) {
+        self.file = file
+    }
+
+    func draftStore<Draft: Codable>(for type: Draft.Type) -> LocalHistoryStore<Draft> {
+        LocalHistoryStore<Draft>(file: draftFile)
+    }
+
+    /// Explicit "clear all" may discard a damaged draft archive without decoding it.
+    func discardDrafts() throws {
+        // unlink cannot recursively remove a directory at the archive path.
+        guard unlink(draftFile.path) == 0 || errno == ENOENT else {
+            throw LocalHistoryError.removalFailed
+        }
     }
 
     public func load() throws -> [Item] {
