@@ -195,13 +195,21 @@ public struct WorkspaceView: View {
                     Divider()
                     Button("API Key 与余额", systemImage: "key") { store.showSettings = true }
                 } label: {
+                    #if os(macOS)
+                    Text(modelName(model)).font(.headline)
+                    #else
                     HStack(spacing: 6) {
                         Text(modelName(model)).font(.headline)
                         Image(systemName: "chevron.down").font(.caption2.bold()).foregroundStyle(.secondary)
                     }.foregroundStyle(.primary)
+                    #endif
                 }
                 .menuStyle(.borderlessButton)
+                #if os(macOS)
+                .menuIndicator(.visible)
+                #else
                 .menuIndicator(.hidden)
+                #endif
                 .fixedSize()
             }
             ToolbarItemGroup(placement: .primaryAction) {
