@@ -1,0 +1,271 @@
+import XCTest
+import os
+@testable import DeepDeskCore
+
+@MainActor
+final class WorkspaceTests: XCTestCase {
+    private let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    private let vault = MemoryVault()
+    private let service = OfflineChat()
+    private let model = DeepSeekClient.models[0]
+    private lazy var history = LocalHistoryStore<Conversation>(directory: directory)
+    private lazy var workspace = Workspace(history: history, vault: vault, client: service)
+
+    override func tearDownWithError() throws {
+        if FileManager.default.fileExists(atPath: directory.path) {
+            try FileManager.default.removeItem(at: directory)
+        }
+    }
+
+    // The test owns both ends of each stream. Wait for a state change instead of
+    // assuming the main actor has consumed a given number of events.
+    private func waitFor(_ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !condition() {
+            guard ContinuousClock.now < deadline else {
+                XCTFail("Workspace did not reach the expected state")
+                throw CancellationError()
+            }
+            try await Task.sleep(for: .milliseconds(1))
+        }
+    }
+
+    private func send(_ question: String, retry: Bool = false) async throws -> OfflineChat.Request {
+        let index = service.requests.count
+        if !retry { workspace.draft = question }
+        workspace.send(model: model, thinking: true, retry: retry)
+        try await waitFor { self.service.requests.count > index }
+        let request = service.requests[index]
+        XCTAssertEqual(request.messages.last, .init(role: .user, content: question))
+        return request
+    }
+
+    private func complete(_ request: OfflineChat.Request, answer: String) async throws {
+        request.sink.yield(.text(answer))
+        request.sink.yield(.finished("stop"))
+        request.sink.finish()
+        try await waitFor { self.workspace.activeID == nil }
+    }
+
+    func testMissingKeyAndPastedKeyNeverStartOrPersistAChat() async throws {
+        vault.key = nil
+        XCTAssertFalse(workspace.configured)
+        workspace.draft = "检查交付日期"
+        workspace.send(model: model, thinking: false)
+        XCTAssertTrue(workspace.showSettings)
+        XCTAssertEqual(workspace.draft, "检查交付日期")
+        try workspace.saveKey("fixture-key")
+        XCTAssertTrue(workspace.configured)
+        workspace.draft = "密钥为 fixture-key"
+        workspace.send(model: model, thinking: false)
+        let error = try XCTUnwrap(workspace.errorMessage)
+        XCTAssertFalse(error.contains("fixture-key"))
+        XCTAssertTrue(workspace.chats.isEmpty)
+        XCTAssertNil(workspace.activeID)
+        XCTAssertTrue(service.requests.isEmpty)
+        XCTAssertTrue(try history.load().isEmpty)
+        try workspace.removeKey()
+        XCTAssertFalse(workspace.configured)
+        XCTAssertNil(vault.key)
+    }
+
+    func testStreamingAndRestartPersistUsageButKeepKeyOutOfHistory() async throws {
+        let request = try await send("复核金额\n已收款 10 元")
+        XCTAssertEqual(request.key, vault.key)
+        XCTAssertEqual(request.model, model)
+        XCTAssertTrue(request.thinking)
+        XCTAssertEqual(request.messages.first?.role, .system)
+        XCTAssertEqual(workspace.draft, "")
+        XCTAssertEqual(workspace.current?.title, "复核金额")
+        XCTAssertNotNil(try history.load().first?.turns.first?.notice)
+        request.sink.yield(.reasoning("核对"))
+        try await waitFor { self.workspace.current?.turns.first?.reasoning == "核对" }
+        let usage = DeepSeekUsage(promptTokens: 12, completionTokens: 3, totalTokens: 15)
+        request.sink.yield(.text("共计"))
+        request.sink.yield(.usage(usage))
+        try await complete(request, answer: " 10 元")
+
+        let restored = Workspace(history: history, vault: vault, client: service)
+        restored.select(workspace.currentID)
+        XCTAssertEqual(restored.current, workspace.current)
+        let turn = try XCTUnwrap(restored.current?.turns.first)
+        XCTAssertEqual(turn.answer, "共计 10 元")
+        XCTAssertEqual(turn.usage, usage)
+        XCTAssertNil(turn.notice)
+        let data = try Data(contentsOf: directory.appending(path: "conversations.json"))
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains(try XCTUnwrap(vault.key)))
+    }
+
+    func testTemporaryChatStaysInMemoryAndCancelsOnExit() async throws {
+        workspace.select(temporary: true)
+        let first = try await send("临时提问")
+        try await complete(first, answer: "临时回答")
+        XCTAssertEqual(workspace.current?.turns.first?.answer, "临时回答")
+        let next = try await send("临时追问")
+        XCTAssertEqual(next.messages.dropFirst(2).first, .init(role: .assistant, content: "临时回答"))
+        workspace.select()
+        try await waitFor { self.service.cancellations == 1 }
+        XCTAssertNil(workspace.activeID)
+        XCTAssertNil(workspace.current)
+        XCTAssertTrue(workspace.chats.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+    }
+
+    func testContextExcludesFailuresAndExportOmitsReasoning() async throws {
+        let first = try await send("原文是什么")
+        first.sink.yield(.reasoning("隐藏思考"))
+        try await complete(first, answer: "第 8 条")
+        let failed = try await send("是否有例外")
+        failed.sink.yield(.text("未完成内容"))
+        failed.sink.finish(throwing: DeepSeekError.interrupted)
+        try await waitFor { self.workspace.activeID == nil }
+
+        let next = try await send("解释第 8 条")
+        XCTAssertEqual(Array(next.messages.dropFirst()), [
+            .init(role: .user, content: "原文是什么"), .init(role: .assistant, content: "第 8 条"),
+            .init(role: .user, content: "解释第 8 条")
+        ])
+        try await complete(next, answer: "最终答案")
+        let markdown = try XCTUnwrap(workspace.current?.markdown)
+        XCTAssertTrue(markdown.contains("原文是什么"))
+        XCTAssertTrue(markdown.contains("最终答案"))
+        XCTAssertTrue(markdown.contains(DeepSeekError.interrupted.localizedDescription))
+        XCTAssertFalse(markdown.contains("隐藏思考"))
+        XCTAssertFalse(markdown.contains(try XCTUnwrap(vault.key)))
+    }
+
+    func testRetryReplacesFailureAndRespectsUnsentDraft() async throws {
+        let failed = try await send("请核对")
+        failed.sink.finish(throwing: DeepSeekError.http(429))
+        try await waitFor { self.workspace.activeID == nil }
+        XCTAssertEqual(workspace.current?.turns.last?.notice, DeepSeekError.http(429).localizedDescription)
+        workspace.draft = "下次再问"
+        let retry = try await send("请核对", retry: true)
+        XCTAssertEqual(retry.messages, failed.messages)
+        try await complete(retry, answer: "已核对")
+        XCTAssertEqual(workspace.draft, "下次再问")
+        XCTAssertEqual(workspace.current?.turns.count, 1)
+        XCTAssertNil(workspace.current?.turns.last?.notice)
+        XCTAssertEqual(try history.load().first?.turns.last?.answer, "已核对")
+    }
+
+    func testSwitchingKeepsReplyBoundToOriginalChatAndStopPreventsLateWrites() async throws {
+        let request = try await send("第一份材料")
+        let firstID = workspace.currentID
+        workspace.select()
+        workspace.draft = "第二份材料"
+        workspace.send(model: model, thinking: false)
+        XCTAssertEqual(workspace.activeID, firstID)
+        XCTAssertEqual(workspace.draft, "第二份材料")
+        try await complete(request, answer: "第一份批注")
+        XCTAssertNil(workspace.current)
+        XCTAssertEqual(service.requests.count, 1)
+        let second = try await send("第二份材料")
+        second.sink.yield(.text("部分批注"))
+        try await waitFor { self.workspace.current?.turns.last?.answer == "部分批注" }
+        workspace.stop()
+        try await waitFor { self.service.cancellations == 1 }
+        second.sink.yield(.text("迟到的增量"))
+        XCTAssertNil(workspace.activeID)
+        XCTAssertEqual(try history.load().first?.turns.last?.answer, "部分批注")
+        XCTAssertNotNil(workspace.current?.turns.last?.notice)
+        workspace.select(firstID)
+        XCTAssertEqual(workspace.current?.turns.last?.answer, "第一份批注")
+        XCTAssertFalse(try XCTUnwrap(workspace.current?.markdown).contains("第二份材料"))
+    }
+
+    func testRenameDeleteAndClearPreserveKey() async throws {
+        let first = try await send("合同")
+        try await complete(first, answer: "批注")
+        let id = workspace.currentID
+        workspace.rename(id, to: "  合同甲  ")
+        workspace.rename(id, to: "  ")
+        XCTAssertEqual(try history.load().first?.title, "合同甲")
+        workspace.select()
+        _ = try await send("还在分析")
+        workspace.delete(workspace.currentID)
+        try await waitFor { self.service.cancellations == 1 }
+        XCTAssertEqual(try history.load().map(\.id), [id])
+        XCTAssertNil(workspace.current)
+        workspace.clearAll()
+        XCTAssertTrue(try history.load().isEmpty)
+        XCTAssertTrue(workspace.configured)
+        XCTAssertNotNil(vault.key)
+    }
+
+    func testCorruptArchivePreventsReplacementAndUnintendedAPICall() async throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = directory.appending(path: "conversations.json")
+        let original = Data("invalid".utf8)
+        try original.write(to: file)
+        XCTAssertNotNil(workspace.errorMessage)
+        workspace.draft = "新问题"
+        workspace.send(model: model, thinking: true)
+        XCTAssertNil(workspace.activeID)
+        XCTAssertTrue(service.requests.isEmpty)
+        XCTAssertEqual(workspace.draft, "新问题")
+        XCTAssertEqual(try Data(contentsOf: file), original)
+    }
+
+    func testEmptyFilteredAndTruncatedRepliesNeverBecomeContext() async throws {
+        var chat = Conversation(id: UUID(), question: "审查")
+        for reason in ["stop", "content_filter", "length", "insufficient_system_resource", "aborted"] {
+            var turn = Turn(question: "审查", model: model, thinking: false)
+            turn.answer = reason == "stop" ? "" : "不完整"
+            turn.finish(reason)
+            XCTAssertNotNil(turn.notice)
+            chat.turns.append(turn)
+        }
+        XCTAssertEqual(Array(chat.context(asking: "再问").dropFirst()), [
+            .init(role: .user, content: "再问")
+        ])
+    }
+
+    func testHistoryGroupsUseCalendarBoundariesThroughDaylightSavingTime() async throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        let today = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: 9)))
+        var chat = Conversation(id: UUID(), question: "历史")
+        for (offset, label) in [(0, "今天"), (1, "昨天"), (2, "近 7 天"), (7, "近 30 天"), (30, "2026 年 2 月")] {
+            chat.updatedAt = try XCTUnwrap(calendar.date(byAdding: .day, value: -offset, to: today))
+            XCTAssertEqual(chat.groupLabel(now: today, calendar: calendar), label)
+        }
+    }
+}
+
+private final class MemoryVault: KeyStore {
+    var key: String? = "fixture-key"
+    func read() -> String? { key }
+    func save(_ key: String) { self.key = key }
+    func remove() { key = nil }
+}
+
+private final class OfflineChat: ChatService {
+    typealias Stream = AsyncThrowingStream<DeepSeekEvent, Error>
+    struct Request: Sendable {
+        let key: String
+        let model: String
+        let thinking: Bool
+        let messages: [DeepSeekMessage]
+        let sink: Stream.Continuation
+    }
+
+    private let calls = OSAllocatedUnfairLock(initialState: [Request]())
+    private let cancelled = OSAllocatedUnfairLock(initialState: 0)
+    var requests: [Request] { calls.withLock { $0 } }
+    var cancellations: Int { cancelled.withLock { $0 } }
+
+    func stream(apiKey: String, model: String, thinking: Bool, messages: [DeepSeekMessage]) -> Stream {
+        let (stream, sink) = Stream.makeStream()
+        sink.onTermination = { [cancelled] termination in
+            if case .cancelled = termination { cancelled.withLock { $0 += 1 } }
+        }
+        let request = Request(key: apiKey, model: model, thinking: thinking, messages: messages, sink: sink)
+        calls.withLock { $0.append(request) }
+        return stream
+    }
+
+    func balance(apiKey: String) async throws -> DeepSeekBalance {
+        throw DeepSeekError.invalidKey
+    }
+}
