@@ -9,3 +9,22 @@ build/
 .env.*
 !.env.example
 tmp/
+
+# SwiftPM, Xcode and signing material
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xcresult/
+*.xcarchive/
+*.mobileprovision
+*.p8
+*.p12
+*.pem
+*.key
+*.ipa
+*.app/
+*.dSYM/
+*.xcconfig
+*.keychain*
