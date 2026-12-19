@@ -18,7 +18,7 @@ struct PromptField: View {
     #endif
 
     var body: some View {
-        TextField("输入问题，或导入材料…", text: $text, axis: .vertical)
+        TextField("输入问题", text: $text, axis: .vertical)
             .textFieldStyle(.plain)
             .font(.body)
             .lineLimit(2...7)

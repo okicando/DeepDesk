@@ -3,6 +3,7 @@ import DeepDeskCore
 
 @MainActor
 struct HistoryView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(Workspace.self) private var store
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var width
@@ -120,13 +121,16 @@ struct HistoryView: View {
         } else {
             List {
                 ForEach(sections) { section in
-                    Section(section.id) {
+                    Section {
                         ForEach(section.chats) { chat in
                             row(chat)
                                 .listRowInsets(EdgeInsets(top: 1, leading: 10, bottom: 1, trailing: 10))
                                 .listRowSeparator(.hidden)
                                 .listRowBackground(Color.clear)
                         }
+                    } header: {
+                        Text(section.id).font(.callout.weight(.medium))
+                            .foregroundStyle(colorScheme == .dark ? Color.white.opacity(0.65) : .secondary)
                     }
                 }
             }
@@ -150,21 +154,20 @@ struct HistoryView: View {
     }
 
     private func row(_ chat: Conversation) -> some View {
+        let titleColor: Color = colorScheme == .dark ? .white : .primary
         let selected = chat.id == store.currentID
         let pending = chat.id == store.activeID
         return Button { navigate(.chat(chat.id)) } label: {
             HStack(spacing: 9) {
-                if pending {
-                    ProgressView().controlSize(.small).frame(width: 18).accessibilityLabel("正在生成")
-                } else {
-                    Image(systemName: "bubble.left").frame(width: 18).accessibilityHidden(true)
-                }
                 Text(verbatim: chat.title)
                     .lineLimit(1).truncationMode(.middle)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .help(chat.title)
+                if pending {
+                    ProgressView().controlSize(.small).frame(width: 18).accessibilityLabel("正在生成")
+                }
             }
-            .foregroundStyle(selected ? Color.deskBlue : .primary)
+            .foregroundStyle(selected ? Color.deskBlue : titleColor)
             .padding(.horizontal, 12).padding(.vertical, 10)
             .background(Color.deskBlue.opacity(selected ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 10))
             .contentShape(Rectangle())

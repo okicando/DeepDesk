@@ -130,37 +130,51 @@ public struct WorkspaceView: View {
         .navigationTitle("DeepDesk")
     }
 
+    private func applyTemplate(_ prompt: String) {
+        store.draft = prompt + (store.draft.isEmpty ? "" : "\n" + store.draft)
+        editing = true
+    }
+
     private var desk: some View {
-        VStack(spacing: 0) {
+        let conversation = store.current
+        let home = conversation == nil
+        let composerWidth: CGFloat = home ? 680 : 810
+        return VStack(spacing: 0) {
             if store.temporary {
                 Label("临时对话 · 离开即清除本机记录", systemImage: "clock.badge.xmark")
                     .font(.callout).foregroundStyle(.secondary).padding(.vertical, 8)
             }
-            if let conversation = store.current {
+            if let conversation {
                 TranscriptView(chat: conversation, pending: store.activeID == store.currentID) {
                     confirmRetry = true
                 }
                 .id(store.currentID)
             } else {
-                HomeView(compact: compact) { prompt in
-                    store.draft = prompt + (store.draft.isEmpty ? "" : "\n" + store.draft)
-                    editing = true
-                }
+                HomeView(compact: compact, apply: applyTemplate)
             }
             if let id = store.activeID, id != store.currentID {
-                Button("另一个对话正在生成，点击查看") { navigate(to: .chat(id)) }
-                    .buttonStyle(.borderless).font(.footnote).padding(.top, 6)
+                Button("其他对话正在生成", systemImage: "arrow.up.right") { navigate(to: .chat(id)) }
+                    .buttonStyle(.borderless).font(.callout).padding(.top, 6)
+                    .accessibilityHint("查看正在生成的对话")
             }
             ComposerView(model: model, thinking: $thinking, editing: $editing)
                 .id(store.currentID)
-                .frame(maxWidth: 810)
+                .frame(maxWidth: composerWidth)
                 .padding(.horizontal, compact ? 14 : 34)
                 .padding(.top, 10)
-                .padding(.bottom, compact ? 4 : 15)
+                .padding(.bottom, compact ? 10 : 18)
+            #if os(macOS)
+            if home {
+                TemplateGrid(apply: applyTemplate)
+                    .frame(maxWidth: composerWidth)
+                    .padding(.horizontal, 34)
+                Spacer(minLength: 0)
+            }
+            #endif
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
-            LinearGradient(colors: [.deskBlue.opacity(store.current == nil ? 0.05 : 0), .clear, .deskBlue.opacity(0.025)],
+            LinearGradient(colors: [.deskBlue.opacity(home ? 0.05 : 0), .clear, .deskBlue.opacity(0.025)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
                 .ignoresSafeArea()
         }
@@ -191,7 +205,7 @@ public struct WorkspaceView: View {
                 .fixedSize()
             }
             ToolbarItemGroup(placement: .primaryAction) {
-                if store.current != nil || !store.draft.isEmpty {
+                if !home || !store.draft.isEmpty {
                     Button("新对话", systemImage: "square.and.pencil") { navigate(to: .new) }
                 }
                 Menu {
@@ -199,7 +213,7 @@ public struct WorkspaceView: View {
                     Button(store.temporary ? "退出临时对话" : "新建临时对话", systemImage: "clock.badge.xmark") {
                         navigate(to: store.temporary ? .new : .temporary)
                     }
-                    if store.current != nil {
+                    if !home {
                         Button("导出 Markdown", systemImage: "square.and.arrow.up") { export = true }
                             .disabled(store.activeID == store.currentID)
                     }

@@ -85,15 +85,18 @@ struct CopyTextButton: View {
             #endif
             copied = true
         } label: {
-            Label(copied ? "已复制" : title, systemImage: copied ? "checkmark" : "doc.on.doc")
+            Label(copied ? "已复制" : title, systemImage: copied ? "checkmark.circle.fill" : "doc.on.doc")
+                .labelStyle(.iconOnly)
+                .foregroundStyle(copied ? Color.green : Color.secondary)
                 .frame(minWidth: 30, minHeight: 28)
+                .contentShape(Rectangle())
         }
         .task(id: copied) {
             guard copied else { return }
             try? await Task.sleep(for: .seconds(1.5))
             copied = false
         }
-        .help(title)
+        .help(copied ? "已复制" : title)
     }
 }
 

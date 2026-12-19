@@ -10,12 +10,37 @@ final class DeepDeskUITests: XCTestCase {
 
         let configure = app.buttons["configureKey"]
         XCTAssertTrue(configure.waitForExistence(timeout: 10))
+        for title in ["合同审阅", "财报分析", "案情梳理", "会议纪要"] {
+            XCTAssertTrue(app.buttons[title].exists, title)
+        }
         configure.tap()
         let key = app.secureTextFields["api-key"]
         XCTAssertTrue(key.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["保存密钥"].isEnabled)
         XCTAssertFalse(app.buttons["验证并查余额"].isEnabled)
         app.buttons["完成"].tap()
+        XCTAssertTrue(configure.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testClosingSettingsWithUnsavedKeyRequiresConfirmation() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        let configure = app.buttons["configureKey"]
+        XCTAssertTrue(configure.waitForExistence(timeout: 10))
+        configure.tap()
+        let key = app.secureTextFields["api-key"]
+        XCTAssertTrue(key.waitForExistence(timeout: 5))
+        key.tap()
+        key.typeText("example")
+        app.buttons["完成"].tap()
+        let alert = app.alerts["放弃未保存的密钥？"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        alert.buttons["继续编辑"].tap()
+        XCTAssertTrue(app.buttons["保存密钥"].isEnabled)
+        app.buttons["完成"].tap()
+        alert.buttons["放弃"].tap()
         XCTAssertTrue(configure.waitForExistence(timeout: 5))
     }
 

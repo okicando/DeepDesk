@@ -9,6 +9,9 @@
 DeepDesk 是基于 [deepseek-ai/chat-demo](https://github.com/deepseek-ai/chat-demo) 二次开发的**非官方开源客户端**。应用直连 DeepSeek 开放平台，无需搭建中转服务。客户端免费，模型调用从你自己的 API 账户按量扣费。官方聊天应用的额度与 API 账户分开，API 仍有余额、限速和服务可用性约束。
 
 <p align="center">
+  <img src="docs/screenshots/mac.png" alt="Mac 首页的输入框和四个工作模板，侧栏为示例对话" width="88%" />
+</p>
+<p align="center">
   <img src="docs/screenshots/iphone.png" alt="iPhone 浅色模式下的工作模板和输入框" width="34%" />
   &nbsp;&nbsp;
   <img src="docs/screenshots/ipad.png" alt="iPad 深色模式下的对话侧栏和工作台" width="51%" />
@@ -25,7 +28,7 @@ open DeepDesk.xcodeproj
 ```
 
 1. 在 Xcode 选择 `DeepDesk` 方案和 `My Mac` 或 iPhone / iPad 模拟器，按 `⌘R` 运行。真机运行需在 Signing & Capabilities 中选择自己的 Team，必要时更换 Bundle Identifier。
-2. 在 [DeepSeek 开放平台](https://platform.deepseek.com/api_keys) 创建 API Key。点首页「配置 DeepSeek API Key」，粘贴到安全输入框。
+2. 在 [DeepSeek 开放平台](https://platform.deepseek.com/api_keys) 创建 API Key。点首页「配置 API Key」，粘贴到安全输入框。
 3. 点「验证并查余额」检查账户，再点「保存密钥」和「完成」。验证只访问[余额接口](https://api-docs.deepseek.com/zh-cn/api/get-user-balance/)，可跳过。保存密钥不会自动发送已有草稿。
 4. 选模板或直接提问，确认内容后点发送。Mac 的主回车和小键盘 Enter 都可以发送，`⌘Enter` 仍可用。`Shift+Enter` 在光标处换行。选中文输入法候选字时，回车只确认输入。`⌘N` 新建对话，`⌘,` 打开设置。顶部菜单可切换模型。
 
@@ -66,7 +69,7 @@ open build/mac/Build/Products/Release/DeepDesk.app
 
 ## 费用与数据
 
-默认模型为 `deepseek-flash`，可切换到 `deepseek-v4-pro`。默认关闭深度思考。若 API 返回用量，回答下方会显示 token 数。多轮对话会重复发送历史上下文，重新生成会发起新请求，停止生成也可能已有用量。价格和限制请以[模型与价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)与[开放平台账单](https://platform.deepseek.com/)为准。
+默认模型为 `deepseek-flash`，可切换到 `deepseek-v4-pro`。默认关闭深度思考。若 API 返回用量，回答下方会显示 token 总数。点按总数可查看输入和输出明细，Mac 上也可悬停查看。多轮对话会重复发送历史上下文，重新生成会发起新请求，停止生成也可能已有用量。价格和限制请以[模型与价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)与[开放平台账单](https://platform.deepseek.com/)为准。
 
 | 数据 | 原生客户端如何处理 |
 | --- | --- |

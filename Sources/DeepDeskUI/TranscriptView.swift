@@ -122,7 +122,9 @@ private struct ExchangeView: View {
                             .buttonStyle(.borderless)
                     }
                 }
-                actions
+                if !turn.answer.isEmpty || retry != nil || turn.usage != nil {
+                    actions
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -137,8 +139,9 @@ private struct ExchangeView: View {
                     .lineLimit(long && !expandedQuestion ? 7 : nil)
                     .textSelection(.enabled)
                 if long {
-                    Button(expandedQuestion ? "收起提问" : "展开完整提问") { expandedQuestion.toggle() }
-                        .font(.caption).buttonStyle(.borderless)
+                    Button(expandedQuestion ? "收起" : "展开") { expandedQuestion.toggle() }
+                        .font(.callout).buttonStyle(.borderless)
+                        .accessibilityLabel(expandedQuestion ? "收起提问" : "展开完整提问")
                 }
             }
             .padding(.horizontal, 16).padding(.vertical, 12)
@@ -154,7 +157,6 @@ private struct ExchangeView: View {
                 .accessibilityLabel("将提问追加到输入框")
                 CopyTextButton(title: "复制提问", text: turn.question)
             }
-            .labelStyle(.iconOnly)
             .font(.callout)
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
@@ -164,28 +166,64 @@ private struct ExchangeView: View {
     }
 
     private var actions: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 6) {
             if !turn.answer.isEmpty {
-                CopyTextButton(title: "复制", text: turn.answer)
+                CopyTextButton(title: "复制回答", text: turn.answer)
             }
             if let retry {
-                Button(action: retry) { Label("重新生成", systemImage: "arrow.clockwise") }
-                    .disabled(store.activeID != nil)
+                Button(action: retry) {
+                    Label("重新生成", systemImage: "arrow.clockwise")
+                        .labelStyle(.iconOnly)
+                        .frame(minWidth: 30, minHeight: 28)
+                        .contentShape(Rectangle())
+                }
+                .help("重新生成")
+                .disabled(store.activeID != nil)
             }
             Spacer(minLength: 0)
             if let usage = turn.usage {
-                let detail = "输入 \(usage.promptTokens.formatted()) · 输出 \(usage.completionTokens.formatted())"
-                ViewThatFits(in: .horizontal) {
-                    Text("\(detail) · 共 \(usage.totalTokens.formatted()) tokens")
-                    Text("\(usage.totalTokens.formatted()) tokens")
-                }
-                .font(.caption.monospacedDigit())
-                .help(detail)
-                .accessibilityLabel(detail + " tokens")
+                UsageButton(usage: usage)
             }
         }
         .font(.callout)
         .buttonStyle(.plain)
         .foregroundStyle(.secondary)
+    }
+}
+
+private struct UsageButton: View {
+    let usage: DeepSeekUsage
+    @State private var showingDetails = false
+
+    var body: some View {
+        let detail = "输入 \(usage.promptTokens.formatted()) · 输出 \(usage.completionTokens.formatted())"
+        Button { showingDetails = true } label: {
+            HStack(spacing: 4) {
+                Text("\(usage.totalTokens.formatted()) tokens")
+                Image(systemName: "chevron.down").imageScale(.small)
+            }
+            .font(.caption.monospacedDigit())
+            .frame(minHeight: 28)
+            .contentShape(Rectangle())
+        }
+        .help(detail)
+        .accessibilityLabel("Token 用量")
+        .accessibilityValue("共 \(usage.totalTokens.formatted())，\(detail)")
+        .popover(isPresented: $showingDetails) {
+            Grid(alignment: .trailing, horizontalSpacing: 16, verticalSpacing: 8) {
+                GridRow {
+                    Text("输入")
+                    Text(usage.promptTokens.formatted())
+                }
+                GridRow {
+                    Text("输出")
+                    Text(usage.completionTokens.formatted())
+                }
+            }
+            .font(.callout.monospacedDigit())
+            .foregroundStyle(.primary)
+            .padding()
+            .presentationCompactAdaptation(.popover)
+        }
     }
 }
