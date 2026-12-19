@@ -69,6 +69,20 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertNil(vault.key)
     }
 
+    func testBalanceUsesEnteredOrStoredKeyWithoutChangingIt() async throws {
+        _ = try await workspace.checkBalance(using: "  preview-key\n")
+        _ = try await workspace.checkBalance(using: "  ")
+        try workspace.removeKey()
+        do {
+            _ = try await workspace.checkBalance(using: "")
+            XCTFail("A missing key should fail locally")
+        } catch {
+            XCTAssertEqual(error as? DeepSeekError, .invalidKey)
+        }
+        XCTAssertEqual(service.balanceKeys.withLock { $0 }, ["preview-key", "fixture-key"])
+        XCTAssertTrue(service.requests.isEmpty)
+    }
+
     func testStreamingAndRestartPersistUsageButKeepKeyOutOfHistory() async throws {
         let request = try await send("复核金额\n已收款 10 元")
         XCTAssertEqual(request.key, vault.key)
@@ -94,6 +108,25 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertNil(turn.notice)
         let data = try Data(contentsOf: directory.appending(path: "conversations.json"))
         XCTAssertFalse(String(decoding: data, as: UTF8.self).contains(try XCTUnwrap(vault.key)))
+    }
+
+    func testBlankDraftSurvivesVisitsToHistoryAndTemporaryChat() async throws {
+        let first = try await send("已有记录")
+        try await complete(first, answer: "已答")
+        let id = workspace.currentID
+        workspace.select()
+        workspace.draft = "未发送的材料"
+        workspace.select(id)
+        XCTAssertTrue(workspace.draft.isEmpty)
+        workspace.select(temporary: true)
+        XCTAssertTrue(workspace.draft.isEmpty)
+        workspace.draft = "临时材料"
+        workspace.select()
+        XCTAssertEqual(workspace.draft, "未发送的材料")
+        XCTAssertNil(workspace.current)
+        workspace.select()
+        XCTAssertTrue(workspace.draft.isEmpty)
+        XCTAssertEqual(try history.load().count, 1)
     }
 
     func testTemporaryChatStaysInMemoryAndCancelsOnExit() async throws {
@@ -252,6 +285,7 @@ private final class OfflineChat: ChatService {
 
     private let calls = OSAllocatedUnfairLock(initialState: [Request]())
     private let cancelled = OSAllocatedUnfairLock(initialState: 0)
+    let balanceKeys = OSAllocatedUnfairLock(initialState: [String]())
     var requests: [Request] { calls.withLock { $0 } }
     var cancellations: Int { cancelled.withLock { $0 } }
 
@@ -266,6 +300,7 @@ private final class OfflineChat: ChatService {
     }
 
     func balance(apiKey: String) async throws -> DeepSeekBalance {
-        throw DeepSeekError.invalidKey
+        balanceKeys.withLock { $0.append(apiKey) }
+        return DeepSeekBalance(isAvailable: true, balances: [])
     }
 }

@@ -87,7 +87,22 @@ public struct AnswerBlock: Sendable, Equatable {
                 result.append(AttributedString("\n"))
                 continue
             }
-            var text = AttributedString(String(slice[run.range].characters))
+            let raw = String(slice[run.range].characters)
+            // CommonMark leaves compact Chinese labels like **风险：**未核实
+            // unstyled. Only repair plain runs, never code or link targets.
+            if run.inlinePresentationIntent == nil, run.link == nil, raw.contains("：**") {
+                var rest = raw[...]
+                while let label = rest.range(of: #"\*\*[^*\r\n]+：\*\*"#, options: .regularExpression) {
+                    result.append(AttributedString(String(rest[..<label.lowerBound])))
+                    var bold = AttributedString(String(rest[label].dropFirst(2).dropLast(2)))
+                    bold.inlinePresentationIntent = .stronglyEmphasized
+                    result.append(bold)
+                    rest = rest[label.upperBound...]
+                }
+                result.append(AttributedString(String(rest)))
+                continue
+            }
+            var text = AttributedString(raw)
             text.inlinePresentationIntent = run.inlinePresentationIntent
             if let url = run.link, let scheme = url.scheme?.lowercased(),
                ["https", "http"].contains(scheme), let host = url.host, !host.isEmpty {

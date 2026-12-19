@@ -26,6 +26,9 @@ public final class Workspace {
 
     private var drafts: [UUID: String] = [:]
     private var temporaryChat: Conversation?
+    private var unsentID: UUID?
+    // Stream every delta into this buffer. Only the periodic UI snapshot is observed.
+    @ObservationIgnored private var bufferedTurn: Turn?
     private var generation: Task<Void, Never>?
     private let history: LocalHistoryStore<Conversation>
     private let vault: any KeyStore
@@ -79,10 +82,18 @@ public final class Workspace {
         if self.temporary {
             if activeID == currentID { stop() }
             temporaryChat = nil
+            drafts[currentID] = nil
+        } else if current == nil {
+            if id == nil && !temporary {
+                drafts[currentID] = nil
+                unsentID = nil
+            } else {
+                unsentID = draft.isEmpty ? nil : currentID
+            }
         }
-        if current == nil { drafts[currentID] = nil }
         self.temporary = temporary
-        currentID = id ?? UUID()
+        currentID = id ?? (temporary ? UUID() : unsentID ?? UUID())
+        if currentID == unsentID { unsentID = nil }
     }
 
     public func delete(_ id: UUID) {
@@ -99,6 +110,7 @@ public final class Workspace {
         guard persist([]) else { return }
         chats = []
         drafts = [:]
+        unsentID = nil
         select()
     }
 
@@ -141,7 +153,7 @@ public final class Workspace {
         var chat = current ?? Conversation(id: currentID, question: prompt)
         if retry { chat.turns.removeLast() }
         let messages = chat.context(asking: prompt)
-        var turn = Turn(question: prompt, model: model, thinking: thinking)
+        let turn = Turn(question: prompt, model: model, thinking: thinking)
         chat.turns.append(turn)
         chat.updatedAt = Date()
         if temporary {
@@ -155,6 +167,7 @@ public final class Workspace {
         if !retry { draft = "" }
         let id = currentID
         activeID = id
+        bufferedTurn = turn
         generation = Task { [weak self, client] in
             guard !Task.isCancelled else { return }
             var lastPaint = Date.distantPast
@@ -162,28 +175,30 @@ public final class Workspace {
                 let events = client.stream(apiKey: key, model: model, thinking: thinking, messages: messages)
                 for try await event in events {
                     try Task.checkCancellation()
+                    guard let self else { return }
                     switch event {
-                    case .reasoning(let fragment): turn.reasoning += fragment
-                    case .text(let fragment): turn.answer += fragment
-                    case .usage(let usage): turn.usage = usage
-                    case .finished(let reason): turn.finish(reason)
+                    case .reasoning(let fragment): bufferedTurn?.reasoning += fragment
+                    case .text(let fragment): bufferedTurn?.answer += fragment
+                    case .usage(let usage): bufferedTurn?.usage = usage
+                    case .finished(let reason): bufferedTurn?.finish(reason)
                     }
-                    if Date().timeIntervalSince(lastPaint) >= 0.06 {
-                        self?.update(id, turn: turn)
+                    if Date().timeIntervalSince(lastPaint) >= 0.06, let bufferedTurn {
+                        update(id, turn: bufferedTurn)
                         lastPaint = Date()
                     }
                 }
             } catch {
-                turn.notice = (error as? DeepSeekError)?.localizedDescription ?? "请求未完成，请重试。"
+                guard !Task.isCancelled else { return }
+                self?.bufferedTurn?.notice = (error as? DeepSeekError)?.localizedDescription ?? "请求未完成，请重试。"
             }
-            guard !Task.isCancelled else { return }
-            self?.update(id, turn: turn, finished: true)
+            guard !Task.isCancelled, let completed = self?.bufferedTurn else { return }
+            self?.update(id, turn: completed, finished: true)
         }
     }
 
     public func stop() {
         generation?.cancel()
-        guard let id = activeID, var last = (temporaryChat?.id == id ? temporaryChat : chats.first { $0.id == id })?.turns.last else { return }
+        guard let id = activeID, var last = bufferedTurn else { return }
         last.notice = "已停止生成。"
         update(id, turn: last, finished: true)
     }
@@ -197,6 +212,7 @@ public final class Workspace {
             if finished { persist(chats) }
         }
         if finished {
+            bufferedTurn = nil
             activeID = nil
             generation = nil
         }

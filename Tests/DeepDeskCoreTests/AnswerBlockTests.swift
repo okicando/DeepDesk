@@ -25,6 +25,10 @@ final class AnswerBlockTests: XCTestCase {
         let quote = try XCTUnwrap(blocks.first { $0.quoted })
         XCTAssertEqual(quote.kind, .paragraph("请核对原文。\n仅作整理。"))
         XCTAssertEqual(blocks.last?.kind, .divider)
+        let label = AnswerBlock.parse("**风险：**需复核。\n`**风险：**`")
+        guard case .paragraph(let body) = label.first?.kind else { return XCTFail() }
+        XCTAssertEqual(String(body.characters), "风险：需复核。\n**风险：**")
+        XCTAssertTrue(body.runs.first?.inlinePresentationIntent?.contains(.stronglyEmphasized) == true)
     }
 
     func testTableKeepsEmptyColumnsAndSeparatesAdjacentTables() throws {
