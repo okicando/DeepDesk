@@ -1,0 +1,70 @@
+# DeepDesk 开发记录
+
+## 2026-12-19 · 建立原生客户端
+
+本版的目标是让日常使用 DeepSeek 的人能使用自己的付费 API 账户，核对调用量并自行保管密钥。首版集中在文字材料的提取、人工复核、问答与导出。客户端不代理请求、不售卖额度，也不提供订阅支付。
+
+### 源码与分支
+
+在本地空 Git 仓库中添加 `upstream`，抓取并快进至 [deepseek-ai/chat-demo v0.1.4 · cdf9617](https://github.com/deepseek-ai/chat-demo/commit/cdf9617c5f265d58e0e1805635b2c10a3d41284d)。用 `gh` 新建公开仓库 `okicando/DeepDesk`，设为 `origin`，默认分支为 `main`。保留上游提交历史和 MIT 声明，原生应用打包根目录 `LICENSE`。
+
+| 提交 | 变更与原因 |
+| --- | --- |
+| [7e3194d](https://github.com/okicando/DeepDesk/commit/7e3194d) | 把 TypeScript 静态示例放在 `web/`。原 GitHub Pages 工作流保留为 `web/pages.yml.example`，避免推送原生代码时部署网页。 |
+| [84dfc20](https://github.com/okicando/DeepDesk/commit/84dfc20) | 加入 SwiftPM 模块和离线测试。移植 SSE 与会话分组逻辑，接入系统钥匙串、PDFKit 和本机历史。 |
+| [327a10b](https://github.com/okicando/DeepDesk/commit/327a10b) | 将界面刷新与增量缓存分开，手动停止时保留已接收内容。修复新草稿经历史或临时对话返回时丢失、中文加粗标签显示异常。 |
+| [3360e68](https://github.com/okicando/DeepDesk/commit/3360e68) | 加入跨平台 Xcode 工程、SwiftUI 界面、图标、iOS 界面测试及构建脚本。 |
+
+### 实现选择
+
+- **原生移植**。上游使用 TypeScript 和 Anthropic 兼容协议。Swift 版参照 [sse.ts](../web/src/services/api/sse.ts) 的事件分帧方法，处理跨读取边界的 UTF-8、CRLF、注释与多行 data。会话时间线参照 [sessionGroups.ts](../web/src/services/chat/sessionGroups.ts)，按本地日历天分组。可比较 `git diff --stat cdf9617:src HEAD:web/src` 确认上游源码差异。
+- **网络**。在 [DeepSeekClient.swift](../Sources/DeepDeskCore/DeepSeekClient.swift) 中固定官方 HTTPS 地址，使用临时 URLSession，拒绝重定向。按[对话接口](https://api-docs.deepseek.com/zh-cn/api/create-chat-completion/)处理 `reasoning_content`、正文、结束原因和用量。收到 `[DONE]` 且有结束原因才完成流。错误信息按状态码映射，避免在界面打印原始响应。密钥验证调用[查询余额](https://api-docs.deepseek.com/zh-cn/api/get-user-balance/)。
+- **状态与成本**。单窗口、一次请求，允许生成期间浏览其他普通对话。会话 ID 绑定请求。UI 最多约每 60 毫秒刷新一次正文。成功完成的历史问答进入下一次请求，思考过程与异常轮次不进入上下文。长对话会消耗更多 token，当前不自动截断或总结。重新生成会替换末轮，操作前需要确认。
+- **本机数据**。iOS 使用本设备解锁时可用的钥匙串条目，macOS 使用登录钥匙串。普通会话在请求前和完成时原子写入 JSON，文件夹和文件权限分别为 0700 与 0600，读取异常时阻止覆盖。临时对话只存于内存。普通对话未做应用层加密，历史量大时整份 JSON 的读写会增加开销。
+- **材料**。仅对用户选择的文件访问安全作用域。PDF 逐页提取文字，无法可靠读取时显示页码，拒绝无提示截断。用户核对草稿后自行发送。脱敏通过本机格式匹配实现，替换表不会写入历史。Markdown 解析只保留 HTTP(S) 链接，远程图片不会自动加载。
+- **部署**。Mac 开启沙盒、出站网络和用户选定文件的读写能力。`App/Info.plist` 限制 iPad 多窗口，避免多个窗口同时覆盖同一历史文件。图标源代码见 [AppIcon.swift](../Scripts/AppIcon.swift)。
+
+## 2026-12-20 · 首版验证与交付
+
+调整暗色模式前景与背景的对比度，补充设置页未保存密钥的退出确认。首次验收使用 Xcode 27.3、Swift 6.4.4、macOS 27.3 和 iOS 27.2 模拟器，部署目标为 iOS / iPadOS 17 和 macOS 14。下面的测试不需要真实 API Key。
+
+| 验证 | 结果 |
+| --- | --- |
+| SwiftPM 单测 | 41 项通过。网络 7、历史与钥匙串 8、导入 5、脱敏 5、Markdown 4、会话状态 12。 |
+| XCUITest | 2 项通过。覆盖设置与空密钥状态、临时对话、模板、脱敏预览和应用。 |
+| macOS | Debug 启动检查，Release 构建通过，arm64 与 x86_64 通用二进制，本地临时签名校验通过。 |
+| iOS / iPadOS | 模拟器 Release 构建通过。检查 iPhone 浅色和 iPad 深色布局，见 [README](../README.md)。 |
+| 未验证 | 未进行付费模型调用、实际扣费对账、真机签名分发、旧版系统兼容性实测或 App Store 审核。 |
+
+### 复现步骤
+
+```sh
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+./Scripts/check.sh
+xcrun simctl list devices available
+```
+
+在未保存密钥的干净 iPhone 模拟器上执行以下 UI 测试。将设备名替换为本机可用的 iPhone 模拟器名称。
+
+```sh
+xcodebuild -project DeepDesk.xcodeproj -scheme DeepDesk \
+  -destination 'platform=iOS Simulator,name=iPhone 17e' \
+  -derivedDataPath build/uitest -parallel-testing-enabled NO test
+```
+
+`swift test` 使用模拟 URLProtocol、可控事件流、内存密钥和独立临时目录。真实服务联调应单独记录所选模型、成功或错误状态、用量是否返回，使用虚构材料，禁止提交凭据、账单截图或客户原文。
+
+### 版本迭代
+
+新克隆默认只有 `origin`。需要对照上游时可运行以下命令。
+
+```sh
+git remote add upstream https://github.com/deepseek-ai/chat-demo.git
+git fetch upstream
+git log --oneline cdf9617..upstream/main
+git switch -c codex/next-feature
+```
+
+已有 `upstream` 时从 `git fetch` 开始。上游源码已移动，合入前先对照目录和协议差异。迭代时同步 Xcode 的版本号、[CHANGELOG](../CHANGELOG.md) 和验收结果。原生标签采用 `deepdesk-vX.Y.Z`，与上游 `v0.1.x` 标签分开。
+
+下一步优先评估历史数据库迁移与加密、消耗预算提示、长对话上下文选择，以及离线 OCR。以上为后续候选项。
