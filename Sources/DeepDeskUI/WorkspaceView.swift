@@ -1,0 +1,227 @@
+import SwiftUI
+import UniformTypeIdentifiers
+import DeepDeskCore
+
+extension Color {
+    static let deskBlue = Color(red: 0.16, green: 0.36, blue: 0.95)
+    #if os(macOS)
+    static let sheetSurface = Color(nsColor: .textBackgroundColor)
+    #else
+    static let sheetSurface = Color(uiColor: .systemBackground)
+    #endif
+}
+
+struct Mark: View {
+    let size: CGFloat
+    var body: some View {
+        Image("Mark").resizable().frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.235, style: .continuous))
+            .accessibilityHidden(true)
+    }
+}
+
+func modelName(_ model: String) -> String {
+    model == "deepseek-v4-pro" ? "DeepSeek V4 Pro" : "DeepSeek Flash"
+}
+
+@MainActor
+public struct WorkspaceView: View {
+    @State private var store = Workspace()
+    @State private var showHistory = false
+    @State private var export = false
+    @State private var next: Destination?
+    @State private var confirmExit = false
+    @State private var confirmRetry = false
+    @AppStorage("model") private var model = DeepSeekClient.models[0]
+    @AppStorage("thinking") private var thinking = false
+    @FocusState private var editing: Bool
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var width
+    #endif
+
+    public init() {}
+
+    private var compact: Bool {
+        #if os(iOS)
+        width == .compact
+        #else
+        false
+        #endif
+    }
+
+    private var keyAlert: Binding<Bool> {
+        Binding(get: { store.errorMessage != nil }, set: { if !$0 { store.errorMessage = nil } })
+    }
+
+    public var body: some View {
+        Group {
+            if compact {
+                NavigationStack { desk }
+                    .sheet(isPresented: $showHistory) {
+                        NavigationStack {
+                            history.toolbar {
+                                ToolbarItem(placement: .confirmationAction) {
+                                    Button("完成") { showHistory = false }
+                                }
+                            }
+                        }
+                    }
+            } else {
+                NavigationSplitView {
+                    history.navigationSplitViewColumnWidth(min: 210, ideal: 252, max: 330)
+                } detail: { desk }
+                .navigationSplitViewStyle(.balanced)
+            }
+        }
+        .environment(store)
+        .tint(.deskBlue)
+        .sheet(isPresented: $store.showSettings) { SettingsView().environment(store) }
+        .alert("DeepDesk", isPresented: keyAlert) {
+            Button("好", role: .cancel) {}
+        } message: { Text(store.errorMessage ?? "") }
+        .alert(store.temporary ? "结束临时对话？" : "放弃未发送的草稿？", isPresented: $confirmExit) {
+            Button("取消", role: .cancel) { next = nil }
+            Button("继续", role: .destructive) { if let next { move(to: next) } }
+        } message: {
+            Text(store.temporary ? "离开后会停止这次生成，并清除本次临时对话和草稿。" : "新对话里的草稿尚未保存，离开后将清除。")
+        }
+        .alert("重新生成最后一条回答？", isPresented: $confirmRetry) {
+            Button("取消", role: .cancel) {}
+            Button("重新生成") { store.send(model: model, thinking: thinking, retry: true) }
+        } message: { Text("将替换当前回答，并重新产生 API 用量。") }
+        .fileExporter(isPresented: $export, document: Transcript(text: store.current?.markdown ?? ""),
+                      contentType: .markdownText, defaultFilename: "DeepDesk.md") { result in
+            if case .failure(let error) = result, (error as? CocoaError)?.code != .userCancelled {
+                store.errorMessage = "无法导出，请检查目标位置的访问权限。"
+            }
+        }
+        .onAppear {
+            if !DeepSeekClient.models.contains(model) { model = DeepSeekClient.models[0] }
+        }
+    }
+
+    private var history: some View {
+        HistoryView { destination in
+            showHistory = false
+            navigate(to: destination)
+        }
+        .navigationTitle("DeepDesk")
+    }
+
+    private var desk: some View {
+        VStack(spacing: 0) {
+            if store.temporary {
+                Label("临时对话 · 离开即清除本机记录", systemImage: "clock.badge.xmark")
+                    .font(.callout).foregroundStyle(.secondary).padding(.vertical, 8)
+            }
+            if let conversation = store.current {
+                TranscriptView(chat: conversation, pending: store.activeID == store.currentID) {
+                    confirmRetry = true
+                }
+                .id(store.currentID)
+            } else {
+                HomeView(compact: compact) { prompt in
+                    store.draft = prompt + (store.draft.isEmpty ? "" : "\n" + store.draft)
+                    editing = true
+                }
+            }
+            if let id = store.activeID, id != store.currentID {
+                Button("另一个对话正在生成，点击查看") { navigate(to: .chat(id)) }
+                    .buttonStyle(.borderless).font(.footnote).padding(.top, 6)
+            }
+            ComposerView(model: model, thinking: $thinking, editing: $editing)
+                .id(store.currentID)
+                .frame(maxWidth: 810)
+                .padding(.horizontal, compact ? 14 : 34)
+                .padding(.top, 10)
+                .padding(.bottom, compact ? 4 : 15)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            LinearGradient(colors: [.deskBlue.opacity(store.current == nil ? 0.05 : 0), .clear, .deskBlue.opacity(0.025)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+                .ignoresSafeArea()
+        }
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .toolbar {
+            if compact {
+                ToolbarItem(placement: .navigation) {
+                    Button("对话记录", systemImage: "sidebar.left") { editing = false; showHistory = true }
+                }
+            }
+            ToolbarItem(placement: .principal) {
+                Menu {
+                    Picker("模型", selection: $model) {
+                        ForEach(DeepSeekClient.models, id: \.self) { value in Text(modelName(value)).tag(value) }
+                    }
+                    Divider()
+                    Button("API Key 与余额", systemImage: "key") { store.showSettings = true }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(modelName(model)).font(.headline)
+                        Image(systemName: "chevron.down").font(.caption2.bold()).foregroundStyle(.secondary)
+                    }.foregroundStyle(.primary)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+            }
+            ToolbarItemGroup(placement: .primaryAction) {
+                if store.current != nil || !store.draft.isEmpty {
+                    Button("新对话", systemImage: "square.and.pencil") { navigate(to: .new) }
+                }
+                Menu {
+                    Button("API Key 与设置", systemImage: "gearshape") { store.showSettings = true }
+                    Button(store.temporary ? "退出临时对话" : "新建临时对话", systemImage: "clock.badge.xmark") {
+                        navigate(to: store.temporary ? .new : .temporary)
+                    }
+                    if store.current != nil {
+                        Button("导出 Markdown", systemImage: "square.and.arrow.up") { export = true }
+                            .disabled(store.activeID == store.currentID)
+                    }
+                } label: { Label("更多", systemImage: "ellipsis.circle") }
+            }
+        }
+    }
+
+    private func navigate(to destination: Destination) {
+        if case .chat(let id) = destination, id == store.currentID { return }
+        let discardsBlank: Bool
+        if case .new = destination { discardsBlank = store.current == nil && !store.draft.isEmpty }
+        else { discardsBlank = false }
+        if (store.temporary && (store.current != nil || !store.draft.isEmpty)) || discardsBlank {
+            next = destination
+            confirmExit = true
+        } else { move(to: destination) }
+    }
+
+    private func move(to destination: Destination) {
+        editing = false
+        switch destination {
+        case .new: store.select()
+        case .temporary: store.select(temporary: true)
+        case .chat(let id): store.select(id)
+        }
+        next = nil
+    }
+}
+
+enum Destination { case new, temporary, chat(UUID) }
+
+private extension UTType {
+    static let markdownText = UTType(filenameExtension: "md", conformingTo: .plainText) ?? .plainText
+}
+
+private struct Transcript: FileDocument {
+    static let readableContentTypes: [UTType] = [.markdownText]
+    let text: String
+    init(text: String) { self.text = text }
+    init(configuration: ReadConfiguration) throws {
+        text = String(decoding: configuration.file.regularFileContents ?? Data(), as: UTF8.self)
+    }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: Data(text.utf8))
+    }
+}

@@ -1,0 +1,48 @@
+import XCTest
+
+/// Run on a fresh iOS simulator. No secrets, paid requests or data cleanup required.
+final class DeepDeskUITests: XCTestCase {
+    @MainActor
+    func testSettingsOpensWithEmptySecureFieldAndCloses() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+
+        let configure = app.buttons["configureKey"]
+        XCTAssertTrue(configure.waitForExistence(timeout: 10))
+        configure.tap()
+        let key = app.secureTextFields["api-key"]
+        XCTAssertTrue(key.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["保存密钥"].isEnabled)
+        XCTAssertFalse(app.buttons["验证并查余额"].isEnabled)
+        app.buttons["完成"].tap()
+        XCTAssertTrue(configure.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testTemporaryTemplateAndLocalRedaction() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+
+        let temporary = app.buttons["temporaryChat"]
+        if !temporary.exists { app.buttons["对话记录"].tap() }
+        XCTAssertTrue(app.textFields["historySearch"].waitForExistence(timeout: 5))
+        temporary.tap()
+        XCTAssertTrue(app.staticTexts["临时对话 · 离开即清除本机记录"].waitForExistence(timeout: 5))
+
+        let template = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "合同审阅")).firstMatch
+        XCTAssertTrue(template.waitForExistence(timeout: 5))
+        template.tap()
+        let prompt = app.descendants(matching: .any).matching(identifier: "prompt").firstMatch
+        XCTAssertTrue((prompt.value as? String)?.contains("审阅以下合同") == true)
+        prompt.tap()
+        prompt.typeText(" reviewer@example.com ")
+        app.buttons["本机脱敏"].tap()
+        XCTAssertTrue(app.navigationBars["脱敏预览"].waitForExistence(timeout: 5))
+        app.buttons["应用"].tap()
+        XCTAssertTrue(app.buttons["撤销脱敏"].waitForExistence(timeout: 5))
+        XCTAssertTrue((prompt.value as? String)?.contains("[邮箱1]") == true)
+        XCTAssertFalse((prompt.value as? String)?.contains("example.com") == true)
+    }
+}

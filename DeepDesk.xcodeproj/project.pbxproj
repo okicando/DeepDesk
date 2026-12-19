@@ -1,0 +1,397 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		9A821C02E88C4D5BB2028C01 /* DeepDeskApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A821C02E88C4D5BB2028C05 /* DeepDeskApp.swift */; };
+		9A821C02E88C4D5BB2028C02 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 9A821C02E88C4D5BB2028C06 /* Assets.xcassets */; };
+		9A821C02E88C4D5BB2028C03 /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = 9A821C02E88C4D5BB2028C07 /* LICENSE */; };
+		9A821C02E88C4D5BB2028C04 /* DeepDeskUI in Frameworks */ = {isa = PBXBuildFile; productRef = 9A821C02E88C4D5BB2028C22 /* DeepDeskUI */; };
+		9A821C02E88C4D5BB2028C30 /* DeepDeskUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A821C02E88C4D5BB2028C31 /* DeepDeskUITests.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		9A821C02E88C4D5BB2028C32 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 9A821C02E88C4D5BB2028C0F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 9A821C02E88C4D5BB2028C20;
+			remoteInfo = DeepDesk;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		9A821C02E88C4D5BB2028C05 /* DeepDeskApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeepDeskApp.swift; sourceTree = "<group>"; };
+		9A821C02E88C4D5BB2028C06 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		9A821C02E88C4D5BB2028C07 /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; path = LICENSE; sourceTree = "<group>"; };
+		9A821C02E88C4D5BB2028C08 /* DeepDesk.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DeepDesk.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		9A821C02E88C4D5BB2028C10 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		9A821C02E88C4D5BB2028C31 /* DeepDeskUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeepDeskUITests.swift; sourceTree = "<group>"; };
+		9A821C02E88C4D5BB2028C33 /* DeepDeskUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DeepDeskUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		9A821C02E88C4D5BB2028C09 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9A821C02E88C4D5BB2028C04 /* DeepDeskUI in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9A821C02E88C4D5BB2028C34 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		9A821C02E88C4D5BB2028C0A = {
+			isa = PBXGroup;
+			children = (
+				9A821C02E88C4D5BB2028C0B /* App */,
+				9A821C02E88C4D5BB2028C35 /* UITests */,
+				9A821C02E88C4D5BB2028C07 /* LICENSE */,
+				9A821C02E88C4D5BB2028C0C /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		9A821C02E88C4D5BB2028C0B /* App */ = {
+			isa = PBXGroup;
+			children = (
+				9A821C02E88C4D5BB2028C05 /* DeepDeskApp.swift */,
+				9A821C02E88C4D5BB2028C06 /* Assets.xcassets */,
+				9A821C02E88C4D5BB2028C10 /* Info.plist */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		9A821C02E88C4D5BB2028C0C /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				9A821C02E88C4D5BB2028C08 /* DeepDesk.app */,
+				9A821C02E88C4D5BB2028C33 /* DeepDeskUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		9A821C02E88C4D5BB2028C35 /* UITests */ = {
+			isa = PBXGroup;
+			children = (
+				9A821C02E88C4D5BB2028C31 /* DeepDeskUITests.swift */,
+			);
+			path = UITests;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		9A821C02E88C4D5BB2028C20 /* DeepDesk */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 9A821C02E88C4D5BB2028C16 /* Build configuration list for PBXNativeTarget "DeepDesk" */;
+			buildPhases = (
+				9A821C02E88C4D5BB2028C0E /* Sources */,
+				9A821C02E88C4D5BB2028C09 /* Frameworks */,
+				9A821C02E88C4D5BB2028C0D /* Resources */,
+			);
+			buildRules = ();
+			dependencies = ();
+			name = DeepDesk;
+			packageProductDependencies = (
+				9A821C02E88C4D5BB2028C22 /* DeepDeskUI */,
+			);
+			productName = DeepDesk;
+			productReference = 9A821C02E88C4D5BB2028C08 /* DeepDesk.app */;
+			productType = "com.apple.product-type.application";
+		};
+		9A821C02E88C4D5BB2028C36 /* DeepDeskUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 9A821C02E88C4D5BB2028C37 /* Build configuration list for PBXNativeTarget "DeepDeskUITests" */;
+			buildPhases = (
+				9A821C02E88C4D5BB2028C38 /* Sources */,
+				9A821C02E88C4D5BB2028C34 /* Frameworks */,
+				9A821C02E88C4D5BB2028C39 /* Resources */,
+			);
+			buildRules = ();
+			dependencies = (
+				9A821C02E88C4D5BB2028C3A /* PBXTargetDependency */,
+			);
+			name = DeepDeskUITests;
+			productName = DeepDeskUITests;
+			productReference = 9A821C02E88C4D5BB2028C33 /* DeepDeskUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		9A821C02E88C4D5BB2028C0F /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					9A821C02E88C4D5BB2028C20 = {
+						CreatedOnToolsVersion = 16.0;
+						ProvisioningStyle = Automatic;
+					};
+					9A821C02E88C4D5BB2028C36 = {
+						CreatedOnToolsVersion = 16.0;
+						ProvisioningStyle = Automatic;
+						TestTargetID = 9A821C02E88C4D5BB2028C20;
+					};
+				};
+			};
+			buildConfigurationList = 9A821C02E88C4D5BB2028C15 /* Build configuration list for PBXProject "DeepDesk" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = "zh-Hans";
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				"zh-Hans",
+				Base,
+			);
+			mainGroup = 9A821C02E88C4D5BB2028C0A;
+			packageReferences = (
+				9A821C02E88C4D5BB2028C21 /* XCLocalSwiftPackageReference "." */,
+			);
+			productRefGroup = 9A821C02E88C4D5BB2028C0C /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				9A821C02E88C4D5BB2028C20 /* DeepDesk */,
+				9A821C02E88C4D5BB2028C36 /* DeepDeskUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		9A821C02E88C4D5BB2028C0D /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9A821C02E88C4D5BB2028C02 /* Assets.xcassets in Resources */,
+				9A821C02E88C4D5BB2028C03 /* LICENSE in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9A821C02E88C4D5BB2028C39 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		9A821C02E88C4D5BB2028C0E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9A821C02E88C4D5BB2028C01 /* DeepDeskApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9A821C02E88C4D5BB2028C38 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9A821C02E88C4D5BB2028C30 /* DeepDeskUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		9A821C02E88C4D5BB2028C3A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 9A821C02E88C4D5BB2028C20 /* DeepDesk */;
+			targetProxy = 9A821C02E88C4D5BB2028C32 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		9A821C02E88C4D5BB2028C11 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		9A821C02E88C4D5BB2028C12 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+			};
+			name = Release;
+		};
+		9A821C02E88C4D5BB2028C13 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
+				ENABLE_PREVIEWS = YES;
+				ENABLE_USER_SELECTED_FILES = readwrite;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = DeepDesk;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				"INFOPLIST_FILE[sdk=iphone*]" = App/Info.plist;
+				"INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphone*]" = YES;
+				"INFOPLIST_KEY_UILaunchScreen_Generation[sdk=iphone*]" = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "$(inherited) @executable_path/../Frameworks";
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.okicando.DeepDesk;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = auto;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		9A821C02E88C4D5BB2028C14 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
+				ENABLE_PREVIEWS = YES;
+				ENABLE_USER_SELECTED_FILES = readwrite;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = DeepDesk;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				"INFOPLIST_FILE[sdk=iphone*]" = App/Info.plist;
+				"INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphone*]" = YES;
+				"INFOPLIST_KEY_UILaunchScreen_Generation[sdk=iphone*]" = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "$(inherited) @executable_path/../Frameworks";
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.okicando.DeepDesk;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = auto;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		9A821C02E88C4D5BB2028C3B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.okicando.DeepDeskUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = DeepDesk;
+			};
+			name = Debug;
+		};
+		9A821C02E88C4D5BB2028C3C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.okicando.DeepDeskUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = DeepDesk;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		9A821C02E88C4D5BB2028C15 /* Build configuration list for PBXProject "DeepDesk" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9A821C02E88C4D5BB2028C11 /* Debug */,
+				9A821C02E88C4D5BB2028C12 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		9A821C02E88C4D5BB2028C16 /* Build configuration list for PBXNativeTarget "DeepDesk" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9A821C02E88C4D5BB2028C13 /* Debug */,
+				9A821C02E88C4D5BB2028C14 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		9A821C02E88C4D5BB2028C37 /* Build configuration list for PBXNativeTarget "DeepDeskUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9A821C02E88C4D5BB2028C3B /* Debug */,
+				9A821C02E88C4D5BB2028C3C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		9A821C02E88C4D5BB2028C21 /* XCLocalSwiftPackageReference "." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ".";
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		9A821C02E88C4D5BB2028C22 /* DeepDeskUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 9A821C02E88C4D5BB2028C21 /* XCLocalSwiftPackageReference "." */;
+			productName = DeepDeskUI;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 9A821C02E88C4D5BB2028C0F /* Project object */;
+}
