@@ -49,7 +49,7 @@ struct HistoryView: View {
                 Button { navigate(.new) } label: {
                     item("新对话", icon: "square.and.pencil", shortcut: "⌘N")
                         .fontWeight(.medium).foregroundStyle(.white)
-                        .background(Color.deskBlue, in: RoundedRectangle(cornerRadius: 11))
+                        .background(Color.actionFill, in: RoundedRectangle(cornerRadius: 11))
                 }
                 .keyboardShortcut("n", modifiers: .command)
                 .accessibilityIdentifier("newChat")

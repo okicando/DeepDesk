@@ -82,7 +82,7 @@ struct ComposerView: View {
                     if store.activeID == store.currentID {
                         Button { store.stop() } label: {
                             Image(systemName: "stop.fill").frame(width: 38, height: 38)
-                                .foregroundStyle(.white).background(Color.deskBlue, in: Circle())
+                                .foregroundStyle(.white).background(Color.actionFill, in: Circle())
                         }.accessibilityLabel("停止生成").help("停止生成")
                     } else {
                         Button {
@@ -91,7 +91,7 @@ struct ComposerView: View {
                         } label: {
                             Image(systemName: "arrow.up").font(.title3.bold()).frame(width: 38, height: 38)
                                 .foregroundStyle(.white)
-                                .background(Color.deskBlue.opacity(canSend ? 1 : 0.40), in: Circle())
+                                .background(Color.actionFill.opacity(canSend ? 1 : 0.40), in: Circle())
                         }
                         .disabled(!canSend)
                         .keyboardShortcut(.return, modifiers: .command)

@@ -12,6 +12,7 @@ struct SettingsView: View {
     @State private var deletion: Removal?
     @State private var confirm = false
     @State private var saved = false
+    @State private var discard = false
 
     private enum Removal { case key, history }
 
@@ -89,8 +90,17 @@ struct SettingsView: View {
             #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                    Button("完成") {
+                        if key.isEmpty { dismiss() } else { discard = true }
+                    }
                 }
+            }
+            .interactiveDismissDisabled(!key.isEmpty)
+            .alert("放弃未保存的密钥？", isPresented: $discard) {
+                Button("继续编辑", role: .cancel) {}
+                Button("放弃", role: .destructive) { dismiss() }
+            } message: {
+                Text("如需使用这个 API Key，请先点「保存密钥」。")
             }
             .alert(deletion == .key ? "移除本机密钥？" : "清除所有对话与草稿？", isPresented: $confirm) {
                 Button("取消", role: .cancel) {}

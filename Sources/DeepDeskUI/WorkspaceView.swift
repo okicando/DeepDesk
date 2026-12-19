@@ -3,11 +3,23 @@ import UniformTypeIdentifiers
 import DeepDeskCore
 
 extension Color {
-    static let deskBlue = Color(red: 0.16, green: 0.36, blue: 0.95)
+    static let actionFill = Color(red: 0.16, green: 0.36, blue: 0.95)
     #if os(macOS)
+    static let deskBlue = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.38, green: 0.63, blue: 1, alpha: 1)
+            : NSColor(srgbRed: 0.16, green: 0.36, blue: 0.95, alpha: 1)
+    })
     static let sheetSurface = Color(nsColor: .textBackgroundColor)
     #else
-    static let sheetSurface = Color(uiColor: .systemBackground)
+    static let deskBlue = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.38, green: 0.63, blue: 1, alpha: 1)
+            : UIColor(red: 0.16, green: 0.36, blue: 0.95, alpha: 1)
+    })
+    static let sheetSurface = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? .secondarySystemBackground : .systemBackground
+    })
     #endif
 }
 
