@@ -13,6 +13,7 @@ struct SettingsView: View {
     @State private var deletion: Removal?
     @State private var confirm = false
     @State private var discard = false
+    private let location = CityLocation.shared
 
     private enum Removal { case key, history }
 
@@ -96,6 +97,17 @@ struct SettingsView: View {
                     Text("DeepSeek 按量计费，含本对话已完成的历史问答。")
                 }
                 Section {
+                    Toggle("向 DeepSeek Flash 分享所在城市", isOn: Binding(
+                        get: { location.enabled }, set: { location.setEnabled($0) }
+                    ))
+                    .accessibilityIdentifier("shareCity")
+                    if let status = location.status {
+                        Text(verbatim: status).foregroundStyle(.secondary)
+                    }
+                } header: { Text("位置") } footer: {
+                    Text("使用系统大致位置。仅随提问发送城市名，获取失败时留空。")
+                }
+                Section {
                     Link("源码与隐私说明", destination: URL(string: "https://github.com/okicando/DeepDesk")!)
                     Button("清除所有对话与草稿", role: .destructive) { deletion = .history; confirm = true }
                 } header: { Text("本机数据") } footer: {
@@ -135,7 +147,7 @@ struct SettingsView: View {
                     }
                 }
             } message: {
-                Text(deletion == .key ? "不会撤销开放平台上的密钥，也不会清除对话。" : "此操作无法撤销，将停止当前生成并删除本机对话与草稿。API Key 会保留。")
+                Text(deletion == .key ? "不会撤销开放平台上的密钥，也不会清除对话。" : "将停止生成并永久删除本机对话和草稿，保留 API Key。应用会尝试删除关联的云端附件。删除失败时，附件保留至服务端规定的过期时间。")
             }
         }
         #if os(macOS)

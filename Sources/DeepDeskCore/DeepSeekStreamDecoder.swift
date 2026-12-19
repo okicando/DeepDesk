@@ -94,6 +94,9 @@ struct DeepSeekStreamDecoder {
                 let citations = delta.annotations?.compactMap { $0.type == "url_citation" ? $0.urlCitation : nil }
                 events.append(.webResult(steps: delta.serverToolCalls ?? [], citations: citations ?? []))
             }
+            if let title = choice.delta?.title?.value {
+                events.append(.title(title))
+            }
             if let reason = choice.finishReason { finishReason = reason }
         }
         if let usage = chunk.usage { events.append(.usage(usage)) }
@@ -151,9 +154,24 @@ struct DeepSeekStreamDecoder {
             let urlCitation: WebCitation?
         }
 
+        // A missing or malformed optional title must never discard an otherwise valid reply.
+        struct Title: Decodable {
+            let value: String?
+
+            init(from decoder: Decoder) throws {
+                guard let text = try? decoder.singleValueContainer().decode(String.self) else {
+                    value = nil
+                    return
+                }
+                let clean = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                value = clean.isEmpty || clean.rangeOfCharacter(from: .controlCharacters) != nil ? nil : clean
+            }
+        }
+
         struct Delta: Decodable {
             let reasoningContent: String?
             let content: String?
+            let title: Title?
             let serverToolCalls: [WebStep]?
             let annotations: [Annotation]?
         }

@@ -33,11 +33,17 @@ public struct RequestTime: Codable, Equatable, Sendable {
         return String(format: "UTC%@%02d:%02d", minutes < 0 ? "-" : "+", abs(minutes) / 60, abs(minutes) % 60)
     }
 
-    // Exact five-field format required by Chat Completions. No location is collected.
-    var reminder: String {
+    // Historical reminders deliberately omit location. Only the current
+    // request may supply a city, and it never becomes part of this Codable value.
+    var reminder: String { reminder(location: nil) }
+
+    func reminder(location: String?) -> String {
+        let city = location?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let valid = city.utf8.count <= 256 &&
+            city.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil
         let weekday = calendar(at: localZone).component(.weekday, from: date)
         let names = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"]
-        return "\(localTimestamp.prefix(10)),\(names[weekday - 1]),,App,中文"
+        return "\(localTimestamp.prefix(10)),\(names[weekday - 1]),\(valid ? city : ""),App,中文"
     }
 
     // Only clock questions need a changing second in the system prefix. Every

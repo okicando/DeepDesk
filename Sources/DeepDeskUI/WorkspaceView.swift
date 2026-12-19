@@ -94,6 +94,8 @@ public struct WorkspaceView: View {
         .onChange(of: store.currentID) { web = .off }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { store.flushDrafts() }
+            if phase == .background { CityLocation.shared.suspend() }
+            if phase == .active { CityLocation.shared.refreshIfNeeded() }
         }
         .onDisappear { store.flushDrafts() }
         #if os(macOS)
@@ -110,11 +112,14 @@ public struct WorkspaceView: View {
             Button("取消", role: .cancel) { next = nil }
             Button("继续", role: .destructive) { if let next { move(to: next) } }
         } message: {
-            Text(store.temporary ? "离开后会停止这次生成，并清除本次临时对话和草稿。" : "将删除这份新对话草稿。")
+            Text(store.temporary ? "离开后将清除临时对话和草稿，并尝试删除关联的云端附件。" : "将删除这份新对话草稿，并尝试移除已上传的附件。")
         }
         .alert("重新生成最后一条回答？", isPresented: $confirmRetry) {
             Button("取消", role: .cancel) {}
-            Button("重新生成") { store.send(model: model, thinking: thinking, retry: true, web: web) }
+            Button("重新生成") {
+                CityLocation.shared.refreshIfNeeded()
+                store.send(model: model, thinking: thinking, retry: true, web: web, location: CityLocation.shared.city)
+            }
         } message: { Text("将替换当前回答，并重新产生 API 用量。") }
         .fileExporter(isPresented: $export, document: Transcript(text: store.current?.markdown ?? ""),
                       contentType: .markdownText, defaultFilename: "DeepDesk.md") { result in
@@ -123,6 +128,7 @@ public struct WorkspaceView: View {
             }
         }
         .onAppear {
+            CityLocation.shared.refreshIfNeeded()
             if !DeepSeekClient.models.contains(model) { model = DeepSeekClient.models[0] }
         }
     }
@@ -219,7 +225,7 @@ public struct WorkspaceView: View {
                 .fixedSize()
             }
             ToolbarItemGroup(placement: .primaryAction) {
-                if !home || !store.draft.isEmpty {
+                if !home || store.hasDraft {
                     Button("新对话", systemImage: "square.and.pencil") { navigate(to: .new) }
                 }
                 Menu {
@@ -239,9 +245,9 @@ public struct WorkspaceView: View {
     private func navigate(to destination: Destination) {
         if case .chat(let id) = destination, id == store.currentID { return }
         let discardsBlank: Bool
-        if case .new = destination { discardsBlank = store.current == nil && !store.draft.isEmpty }
+        if case .new = destination { discardsBlank = store.current == nil && store.hasDraft }
         else { discardsBlank = false }
-        if (store.temporary && (store.current != nil || !store.draft.isEmpty)) || discardsBlank {
+        if (store.temporary && (store.current != nil || store.hasDraft)) || discardsBlank {
             next = destination
             confirmExit = true
         } else { move(to: destination) }

@@ -661,7 +661,7 @@ private final class OfflineChat: ChatService {
     var requests: [Request] { calls.withLock { $0 } }
     var cancellations: Int { cancelled.withLock { $0 } }
 
-    func stream(apiKey: String, model: String, thinking: Bool, messages: [DeepSeekMessage], web: WebMode) -> Stream {
+    func stream(apiKey: String, model: String, thinking: Bool, messages: [DeepSeekMessage], web: WebMode, title: Bool) -> Stream {
         let (stream, sink) = Stream.makeStream()
         sink.onTermination = { [cancelled] termination in
             if case .cancelled = termination { cancelled.withLock { $0 += 1 } }

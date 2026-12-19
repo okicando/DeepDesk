@@ -17,7 +17,8 @@ struct TranscriptView: View {
                         ForEach(chat.turns) { turn in
                             let last = turn.id == chat.turns.last?.id
                             ExchangeView(turn: turn, compact: compact, pending: pending && last,
-                                         retry: last ? retry : nil, onExpand: { followsReply = false })
+                                         retry: last && (!turn.question.isEmpty || !turn.files.isEmpty) ? retry : nil,
+                                         onExpand: { followsReply = false })
                         }
                         Color.clear.frame(height: 1).id("end")
                     }
@@ -147,19 +148,24 @@ private struct ExchangeView: View {
     private var question: some View {
         let long = turn.question.utf8.count > 960 || turn.question.prefix(960).filter(\.isNewline).count >= 8
         return VStack(alignment: .trailing, spacing: 3) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(verbatim: turn.question)
-                    .lineSpacing(4)
-                    .lineLimit(long && !expandedQuestion ? 7 : nil)
-                    .textSelection(.enabled)
-                if long {
-                    Button(expandedQuestion ? "收起" : "展开") { expandedQuestion.toggle() }
-                        .font(.callout).buttonStyle(.borderless)
-                        .accessibilityLabel(expandedQuestion ? "收起提问" : "展开完整提问")
+            if !turn.files.isEmpty { SentFilesView(files: turn.files) }
+            if !turn.question.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(verbatim: turn.question)
+                        .lineSpacing(4)
+                        .lineLimit(long && !expandedQuestion ? 7 : nil)
+                        .textSelection(.enabled)
+                    if long {
+                        Button(expandedQuestion ? "收起" : "展开") { expandedQuestion.toggle() }
+                            .font(.callout).buttonStyle(.borderless)
+                            .accessibilityLabel(expandedQuestion ? "收起提问" : "展开完整提问")
+                    }
                 }
+                .padding(.horizontal, 16).padding(.vertical, 12)
+                .background(Color.deskBlue.opacity(0.105), in: RoundedRectangle(cornerRadius: 18))
+            } else if turn.files.isEmpty {
+                Text("附件已移除").font(.callout).foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 16).padding(.vertical, 12)
-            .background(Color.deskBlue.opacity(0.105), in: RoundedRectangle(cornerRadius: 18))
             if let time = turn.requestTime, RequestTime.asksForClock(turn.question) {
                 VStack(alignment: .trailing, spacing: 3) {
                     Text("发送时设备时间  \(time.localTimestamp)  \(time.offset)")
@@ -174,20 +180,22 @@ private struct ExchangeView: View {
                 .textSelection(.enabled)
                 .padding(.top, 4)
             }
-            HStack(spacing: 6) {
-                Button {
-                    if !store.draft.isEmpty { store.draft += "\n" }
-                    store.draft += turn.question
-                } label: {
-                    Image(systemName: "square.and.pencil").frame(width: 30, height: 30)
+            if !turn.question.isEmpty {
+                HStack(spacing: 6) {
+                    Button {
+                        if !store.draft.isEmpty { store.draft += "\n" }
+                        store.draft += turn.question
+                    } label: {
+                        Image(systemName: "square.and.pencil").frame(width: 30, height: 30)
+                    }
+                    .help("将提问追加到输入框")
+                    .accessibilityLabel("将提问追加到输入框")
+                    CopyTextButton(title: "复制提问", text: turn.question)
                 }
-                .help("将提问追加到输入框")
-                .accessibilityLabel("将提问追加到输入框")
-                CopyTextButton(title: "复制提问", text: turn.question)
+                .font(.callout)
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
             }
-            .font(.callout)
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
         }
         .padding(.leading, compact ? 32 : 100)
         .frame(maxWidth: .infinity, alignment: .trailing)

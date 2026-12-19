@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 import DeepDeskCore
 
 struct ComposerView: View {
@@ -8,21 +7,36 @@ struct ComposerView: View {
     @Binding var web: WebMode
     @Binding var thinking: Bool
     var editing: FocusState<Bool>.Binding
-    @State private var picker = false
-    @State private var reading = false
+    @State private var adding = false
     @State private var preview: DraftReview?
     @State private var original: String?
     @State private var redacted: String?
 
     private var busy: Bool { store.activeID != nil }
     private var canSend: Bool {
-        !reading && !busy && !store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !adding && !busy && store.attachments.allSatisfy { $0.file != nil && $0.file?.expired() == false }
+            && (!store.attachments.isEmpty || !store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     var body: some View {
+        VStack(spacing: 10) {
+            composer
+            if adding {
+                AttachmentPanel(model: $model, presented: $adding)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+        }
+        .animation(.easeInOut(duration: 0.18), value: adding)
+        .onChange(of: editing.wrappedValue) { _, focused in
+            if focused && adding { editing.wrappedValue = false }
+        }
+    }
+
+    private var composer: some View {
         @Bindable var store = store
         let characterCount = store.draft.count
-        VStack(spacing: 12) {
+        return VStack(spacing: 12) {
+            if !store.attachments.isEmpty { DraftFilesView() }
             HStack(alignment: .top, spacing: 8) {
                 PromptField(text: $store.draft, editing: editing, send: send)
                 if !store.draft.isEmpty {
@@ -36,13 +50,7 @@ struct ComposerView: View {
                 }
             }
             .padding(.horizontal, 5)
-            if reading {
-                HStack {
-                    ProgressView().controlSize(.small)
-                    Text("正在提取文字…").font(.footnote)
-                    Spacer()
-                }
-            } else if characterCount > 500 {
+            if characterCount > 500 {
                 Label("\(characterCount.formatted()) 字符 · 请复核敏感信息", systemImage: "shield")
                     .font(.footnote).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -51,8 +59,10 @@ struct ComposerView: View {
             HStack(spacing: 5) {
                 ModeControls(model: $model, thinking: $thinking, web: $web)
                 Spacer(minLength: 0)
-                tool("导入文件", symbol: "paperclip") { picker = true }
-                    .disabled(reading)
+                tool(adding ? "收起附件" : "添加附件", symbol: adding ? "xmark.circle" : "plus.circle") {
+                    editing.wrappedValue = false
+                    adding.toggle()
+                }.accessibilityIdentifier("attachmentToggle")
                 if let original, store.draft == redacted {
                     tool("撤销脱敏", symbol: "arrow.uturn.backward") {
                         store.draft = original
@@ -61,7 +71,7 @@ struct ComposerView: View {
                     }
                 } else {
                     tool("本机脱敏", symbol: "checkmark.shield") { reviewRedaction() }
-                        .disabled(store.draft.isEmpty || reading)
+                        .disabled(store.draft.isEmpty)
                 }
                 if store.activeID == store.currentID {
                     Button { store.stop() } label: {
@@ -94,30 +104,10 @@ struct ComposerView: View {
         .onChange(of: store.draft) { _, value in
             if redacted != value { original = nil; redacted = nil }
         }
-        .fileImporter(isPresented: $picker,
-                      allowedContentTypes: [.pdf, .plainText, .commaSeparatedText, UTType(filenameExtension: "md") ?? .plainText]) { result in
-            let id = store.currentID
-            reading = true
-            Task {
-                defer { reading = false }
-                do {
-                    let input = try result.get()
-                    let text = try await DocumentReader.read(input)
-                    guard id == store.currentID else { return }
-                    preview = DraftReview(title: "导入材料", detail: "文件未上传。请核对表格、页码和敏感信息。", text: text, kind: .append)
-                } catch {
-                    if id == store.currentID, (error as? CocoaError)?.code != .userCancelled {
-                        store.errorMessage = error.localizedDescription
-                    }
-                }
-            }
-        }
         .sheet(item: $preview) { review in
             ReviewSheet(review: review) { value in
                 switch review.kind {
                 case .edit: store.draft = value
-                case .append:
-                    store.draft += (store.draft.isEmpty ? "" : "\n\n") + "【材料】\n" + value
                 case .redact:
                     original = store.draft
                     redacted = value
@@ -134,7 +124,8 @@ struct ComposerView: View {
         #else
         editing.wrappedValue = false
         #endif
-        store.send(model: model, thinking: thinking, web: web)
+        CityLocation.shared.refreshIfNeeded()
+        store.send(model: model, thinking: thinking, web: web, location: CityLocation.shared.city)
     }
 
     private func tool(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
@@ -151,12 +142,12 @@ struct ComposerView: View {
             store.errorMessage = "未匹配到常见敏感信息。请手动检查姓名、地址、机构及业务信息。"
             return
         }
-        preview = DraftReview(title: "脱敏预览", detail: "已替换 \(result.count) 处，可能有遗漏或误判。请核对姓名、机构和金额。", text: result.text, kind: .redact)
+        preview = DraftReview(title: "脱敏预览", detail: "已替换 \(result.count) 处，仅处理输入框文字，不含附件。请核对姓名、机构和金额。", text: result.text, kind: .redact)
     }
 }
 
 private struct DraftReview: Identifiable {
-    enum Kind { case edit, append, redact }
+    enum Kind { case edit, redact }
     let id = UUID()
     let title: String
     var detail: String? = nil
@@ -188,7 +179,7 @@ private struct ReviewSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(review.kind == .append ? "加入草稿" : "应用") { apply(value); dismiss() }
+                    Button("应用") { apply(value); dismiss() }
                 }
             }
         }

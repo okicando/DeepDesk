@@ -1,5 +1,27 @@
 # DeepDesk 开发记录
 
+## 2026-12-20 · 0.1.6 文件解析、会话标题与城市
+
+### 上传与解析
+
+- 参照[构建 Chatbot](https://api-docs.deepseek.com/zh-cn/guides/build_a_chatbot/)继续使用 Chat Completions。原来的本机解析器移到旧会话兼容测试中。正式版不再用 PDFKit 提取文字、按字符截断或把附件拼成「材料」文本。
+- [附件面板](../Sources/DeepDeskUI/AttachmentViews.swift)参考 iOS 录屏的加号、横向最近照片和拍照、相册、文件入口。按用户确认上传，允许多选、切换图文或文字解析、重试与移除。文件入口使用系统文件选择器。没有接入微信私有文件列表。相册、相机生成长边最多 4096 像素的 JPEG，避免直接复制原始元数据。其他文件通过原件上传，内容和元数据由用户预先核对。
+- [上传客户端](../Sources/DeepDeskCore/DeepSeekFiles.swift)依照[文件解析](https://api-docs.deepseek.com/zh-cn/guides/document_parsing/)发起 `POST /files`。先写 `purpose` 和保留期限，再分块写入文件。文档、扫描件和照片使用 `rich_layout_recognition` 或 `text_recognition`，表格、文本、代码和电子书使用 `user_data`。用安全作用域与文件协调器读取，限制体积，拒绝跨站重定向。识别请求超时覆盖上传和解析，失败不自动重试。
+- [发送与队列](../Sources/DeepDeskCore/Workspace.swift)按草稿 ID 隔离，最多三项并行。成功取得回执后，普通草稿只保存引用和文件信息。历史含当轮总计最多 20 份。模型收到的用户消息含文件引用和可选文字，重试不再上传。Pro、过期引用、未完成上传等情况阻止误发。服务端判断实际格式、页数和解析后总量。
+- [Files API](https://api-docs.deepseek.com/guides/files_api/)可设置过期时间。普通文件 30 天，临时文件 1 小时。移除、删除对话、清空记录、退出临时对话时尝试删除对应的云端文件。请求断开后服务端仍可能完成解析和计费。云端文件不可下载，请保留原件。旧版对话中的材料文本不会自动再上传。
+
+### 标题和元信息
+
+- 依照[会话标题](https://api-docs.deepseek.com/zh-cn/guides/conversation_title/)，普通 Flash 对话首次提交携带 `title.enabled`，成功后采用流式 `delta.title`。同名加编号，保留生成期间的手动改名。错误、拒答和无标题时保留本机标题，未额外请求标题。
+- [可选城市](../Sources/DeepDeskUI/CityLocation.swift)默认关闭。在设置自愿开启后请求系统大致位置和城市级地理编码。定位不阻塞发送，关闭、撤权或进入后台时清空位置，结果最多使用 15 分钟。仅在当前 Flash 提问前的 [latest_reminder](https://api-docs.deepseek.com/zh-cn/guides/latest_reminder/) 中带城市，历史不补写、不回放地点。原始坐标不发往 DeepSeek。
+
+### 验证
+
+- 125 项核心测试和 16 项视图测试通过。覆盖 multipart 字段顺序、原始字节、错误脱敏、文件限制、上传取消与迟到回执、草稿重启、跨会话隔离、密钥变更、过期移除、标题回退和定位授权变化。
+- 6 项 iPhone 交互测试均已通过。首轮有一项自动输入断言过早读取了首个字符。改为等待输入框完整值后重跑该项及相关回归，确认缺少密钥时不会丢失输入，重启后恢复完整内容。
+- 在独立副本中用示例图片、模拟上传与对话回执验证[最近照片](screenshots/attachments.png)、[确认页](screenshots/upload-confirm.png)、[上传过程](screenshots/uploading.png)、携带文件 ID 发送和[标题显示](screenshots/auto-title.png)。测试用数据和模拟服务未打包进正式应用。
+- macOS 双架构与 iOS 模拟器 Release 构建通过，核对了权限用途说明、Mac 沙盒定位权限与本机签名。未连接真实付费接口，未验证真机拍照、iCloud 文件下载、真实定位与服务端文档解析精度。
+
 ## 2026-12-20 · 0.1.5 设备时间与搜索记录
 
 0.1.4 的 [Conversation.context](../Sources/DeepDeskCore/Conversation.swift) 仅发送固定系统提示和对话，缺少设备时间。[官方用户元信息标记](https://api-docs.deepseek.com/zh-cn/guides/latest_reminder/)可传日期与星期，不能强制搜索。[官方联网工具](https://api-docs.deepseek.com/zh-cn/guides/web_tools/#chat-completions-api)由模型决定是否调用。服务端为何选中某组搜索词或产生某个错误日期，现有记录无法确定。

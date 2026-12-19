@@ -2,6 +2,16 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSCameraUsageDescription</key>
+	<string>用相机拍摄要上传解析的材料。确认上传后才发送给 DeepSeek。</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>在附件面板显示最近照片，只有确认上传的照片会发送给 DeepSeek。</string>
+	<key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>
+	<true/>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>开启后使用大致位置识别城市，仅向 DeepSeek 发送城市名。</string>
+	<key>NSLocationDefaultAccuracyReduced</key>
+	<true/>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

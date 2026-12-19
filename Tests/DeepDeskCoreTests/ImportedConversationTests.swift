@@ -75,7 +75,7 @@ private struct Echo: KeyStore, ChatService {
     func save(_ key: String) { XCTFail("Unexpected key change") }
     func remove() { XCTFail("Unexpected key deletion") }
     func balance(apiKey: String) async throws -> DeepSeekBalance { throw DeepSeekError.interrupted }
-    func stream(apiKey: String, model: String, thinking: Bool, messages: [DeepSeekMessage], web: WebMode) -> AsyncThrowingStream<DeepSeekEvent, Error> {
+    func stream(apiKey: String, model: String, thinking: Bool, messages: [DeepSeekMessage], web: WebMode, title: Bool) -> AsyncThrowingStream<DeepSeekEvent, Error> {
         AsyncThrowingStream { sink in
             sink.yield(.text(messages.last?.content ?? ""))
             sink.yield(.finished("stop"))

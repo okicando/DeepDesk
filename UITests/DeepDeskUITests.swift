@@ -3,6 +3,27 @@ import XCTest
 /// Run on a fresh iOS simulator. No secrets, paid requests or data cleanup required.
 final class DeepDeskUITests: XCTestCase {
     @MainActor
+    func testAttachmentPanelOpensWithoutSendingOrPromptingForPermissions() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        func item(_ id: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(identifier: id).firstMatch
+        }
+        let toggle = item("attachmentToggle")
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        toggle.tap()
+        for id in ["takePhoto", "photoLibrary", "pickFiles"] {
+            XCTAssertTrue(item(id).waitForExistence(timeout: 5), id)
+        }
+        XCTAssertFalse(app.buttons["send"].isEnabled)
+        XCTAssertFalse(item("uploadFiles").exists)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        toggle.tap()
+        XCTAssertTrue(item("pickFiles").waitForNonExistence(timeout: 5))
+    }
+
+    @MainActor
     func testWebModesRequireFlashAndStayOffAfterRelaunch() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -88,6 +109,9 @@ final class DeepDeskUITests: XCTestCase {
         let prompt = app.descendants(matching: .any).matching(identifier: "prompt").firstMatch
         prompt.tap()
         prompt.typeText("123456")
+        // The keyboard can finish inserting the last characters after the accessibility event.
+        let typed = expectation(for: NSPredicate(format: "value == %@", "123456"), evaluatedWith: prompt)
+        wait(for: [typed], timeout: 6)
         XCTAssertEqual(prompt.value as? String, "123456")
         app.buttons["send"].tap()
         XCTAssertTrue(app.secureTextFields["api-key"].waitForExistence(timeout: 5))
@@ -125,6 +149,8 @@ final class DeepDeskUITests: XCTestCase {
         XCTAssertTrue((prompt.value as? String)?.contains("审阅以下合同") == true)
         prompt.tap()
         prompt.typeText(" reviewer@example.com ")
+        let typed = expectation(for: NSPredicate(format: "value CONTAINS %@", "reviewer@example.com"), evaluatedWith: prompt)
+        wait(for: [typed], timeout: 6)
         app.buttons["本机脱敏"].tap()
         XCTAssertTrue(app.navigationBars["脱敏预览"].waitForExistence(timeout: 5))
         app.buttons["应用"].tap()

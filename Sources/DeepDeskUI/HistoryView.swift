@@ -36,6 +36,7 @@ struct HistoryView: View {
         let matches = store.chats.filter { chat in
             term.isEmpty || chat.title.localizedStandardContains(term) || chat.turns.contains {
                 $0.question.localizedStandardContains(term) || $0.answer.localizedStandardContains(term)
+                    || $0.files.contains { $0.filename.localizedStandardContains(term) }
             }
         }
         let now = Date()
@@ -103,7 +104,7 @@ struct HistoryView: View {
                 if let target { store.delete(target) }
             }
         } message: {
-            Text(target == store.activeID ? "这会停止生成并删除本机记录，无法撤销。" : "将从本机删除这条对话的全部消息，无法撤销。")
+            Text(target == store.activeID ? "将停止生成、删除本机记录并尝试删除云端附件。" : "将删除本机消息并尝试删除这条对话的云端附件，无法撤销。")
         }
     }
 

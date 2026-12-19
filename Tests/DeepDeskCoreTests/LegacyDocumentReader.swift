@@ -1,7 +1,7 @@
 import Foundation
 import PDFKit
 
-/// Extract only editable text locally. The caller decides whether to send it.
+/// Test-only reader for recreating legacy imports. Production sends originals to Files API.
 public enum DocumentReader {
     private static let byteLimit = 10 * 1024 * 1024
     private static let characterLimit = 50_000

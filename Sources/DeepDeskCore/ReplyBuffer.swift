@@ -4,6 +4,7 @@ import Foundation
 /// Only the final step list supplied by the server is eligible for replay.
 struct ReplyBuffer {
     private(set) var turn: Turn
+    private(set) var suggestedTitle: String?
     private let started: ContinuousClock.Instant
     private var unassignedReasoning = ""
 
@@ -41,6 +42,9 @@ struct ReplyBuffer {
             if !steps.isEmpty { turn.webSteps = steps }
             turn.webCitations = citations
             turn.hasFinalWebSteps = !steps.isEmpty ? true : nil
+        case .title(let title):
+            suggestedTitle = title
+            return false
         case .usage(let usage):
             turn.usage = usage
             return false
