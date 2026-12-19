@@ -3,6 +3,39 @@ import XCTest
 /// Run on a fresh iOS simulator. No secrets, paid requests or data cleanup required.
 final class DeepDeskUITests: XCTestCase {
     @MainActor
+    func testWebModesRequireFlashAndStayOffAfterRelaunch() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        func item(_ id: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(identifier: id).firstMatch
+        }
+        let web = item("webToggle")
+        XCTAssertTrue(web.waitForExistence(timeout: 10))
+        XCTAssertEqual(web.value as? String, "已关闭")
+        web.tap()
+        XCTAssertEqual(web.value as? String, "已开启")
+        item("webOptions").tap()
+        app.buttons["只读链接"].tap()
+        XCTAssertEqual(web.label, "只读链接")
+        item("modelMenu").tap()
+        app.buttons["DeepSeek V4 Pro"].tap()
+        XCTAssertEqual(web.value as? String, "已关闭")
+        web.tap()
+        let confirm = app.alerts["切换到 DeepSeek Flash？"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.buttons["取消"].tap()
+        XCTAssertEqual(web.value as? String, "已关闭")
+        web.tap()
+        confirm.buttons["切换并开启"].tap()
+        XCTAssertEqual(web.value as? String, "已开启")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(web.waitForExistence(timeout: 10))
+        XCTAssertEqual(web.value as? String, "已关闭")
+    }
+
+    @MainActor
     func testSettingsOpensWithEmptySecureFieldAndCloses() {
         continueAfterFailure = false
         let app = XCUIApplication()

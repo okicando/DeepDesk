@@ -7,27 +7,36 @@ import UIKit
 #endif
 
 struct AnswerView: View {
-    let text: String
+    private struct Input: Equatable, Sendable {
+        let text: String
+        let citations: [WebCitation]
+    }
+
+    private let input: Input
     @State private var blocks: [AnswerBlock] = []
+
+    init(text: String, citations: [WebCitation] = []) {
+        input = Input(text: text, citations: citations)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if blocks.isEmpty { Text(verbatim: text) }
+            if blocks.isEmpty { Text(verbatim: input.text) }
             ForEach(blocks.indices, id: \.self) { index in
                 row(blocks[index])
             }
         }
         .lineSpacing(4)
         .textSelection(.enabled)
-        .task(id: text) {
-            let parsed = await Self.parse(text)
+        .task(id: input) {
+            let parsed = await Self.parse(input)
             guard !Task.isCancelled else { return }
             blocks = parsed
         }
     }
 
-    private nonisolated static func parse(_ text: String) async -> [AnswerBlock] {
-        AnswerBlock.parse(text)
+    private nonisolated static func parse(_ input: Input) async -> [AnswerBlock] {
+        AnswerBlock.parse(input.text, citations: input.citations)
     }
 
     private func row(_ block: AnswerBlock) -> some View {
@@ -52,9 +61,9 @@ struct AnswerView: View {
     private func content(_ kind: AnswerBlock.Kind) -> some View {
         switch kind {
         case .paragraph(let text):
-            Text(text)
+            Text(withBadges(text))
         case let .heading(level, title):
-            Text(title)
+            Text(withBadges(title))
                 .font(level == 1 ? .title2 : level == 2 ? .title3 : .headline)
                 .fontWeight(.semibold)
                 .accessibilityAddTraits(.isHeader)
@@ -68,6 +77,16 @@ struct AnswerView: View {
             Divider()
         }
     }
+}
+
+private func withBadges(_ value: AttributedString) -> AttributedString {
+    var styled = value
+    for (number, range) in value.runs[WebCitationMark.self] where number != nil {
+        styled[range].font = .caption2.monospacedDigit().weight(.medium)
+        styled[range].baselineOffset = 4
+        styled[range].backgroundColor = Color.secondary.opacity(0.13)
+    }
+    return styled
 }
 
 struct CopyTextButton: View {
@@ -137,7 +156,7 @@ private struct AnswerTable: View {
                 ForEach(rows.indices, id: \.self) { row in
                     GridRow {
                         ForEach(columns.indices, id: \.self) { column in
-                            Text(rows[row][column] ?? AttributedString())
+                            Text(withBadges(rows[row][column] ?? AttributedString()))
                                 .fontWeight(row == 0 ? .semibold : .regular)
                                 .frame(maxWidth: 280, alignment: Alignment(horizontal: alignment(column), vertical: .center))
                                 .fixedSize(horizontal: false, vertical: true)

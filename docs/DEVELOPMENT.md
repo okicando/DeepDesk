@@ -1,5 +1,22 @@
 # DeepDesk 开发记录
 
+## 2026-12-20 · 0.1.4 思考预览与联网
+
+根据 iOS 使用录屏核对生成过程。思考和搜索时自动展开短预览，按出现顺序交替显示模型返回的思考文字、搜索、浏览网页和页内查找。首段正文到达后自动收起，手动展开或收起优先。用时按客户端开始请求到收到首段正文的单调时钟间隔估算，包含网络等待。旧记录不补造耗时。
+
+### 协议与存储
+
+- 沿用 [DeepSeek Chat Completions 的联网工具](https://api-docs.deepseek.com/zh-cn/guides/web_tools/#chat-completions-api)。在 Flash 请求中按选择声明 `deepseek_web_search` 和 `deepseek_read_url`，不强制调用。切换会话、重启或选用 Pro 时关闭新联网。仅在用户确认后切换至 Flash。
+- [流式解码](../Sources/DeepDeskCore/DeepSeekStreamDecoder.swift)从 choice 读取 `server_tool_event`，按步骤和步骤内序号配对并发调用。[回复缓冲](../Sources/DeepDeskCore/ReplyBuffer.swift)按 `step_reasoning_done` 划分连续的思考文本，切换阶段立即刷新，文本增量合并刷新。终帧的 `delta.server_tool_calls` 和 `delta.annotations` 提供完整步骤和引用。
+- 已成功完成的 Flash 工具步骤与签名保存在对应轮次，后续 Flash 请求可恢复已读网页。未完成的步骤、最终的思考文字和失败轮次不回传。Pro 上下文只带问答。普通历史兼容没有联网字段的旧文件，临时对话仍只留在内存。
+- [来源编号](../Sources/DeepDeskCore/WebReferences.swift)按 URL 去重。使用原文 Unicode 码点定位，在 Markdown 解析后添加角标。无法可靠定位时仍可从来源列表查看。站点标识在本机绘制，不自动加载网页或第三方图标。网页签名不显示、不导出。
+
+### 验证
+
+- 83 项核心测试、5 项视图测试和 5 项 iPhone 模拟器界面测试通过。覆盖工具请求与流式事件、引用定位、历史兼容、手动展开、Flash 切换确认和重启后联网关闭等场景。
+- 在单独的测试副本中注入模拟响应，验证[实时预览](screenshots/thinking-live.png)、[回答时收起](screenshots/web-reply.png)、[手动展开](screenshots/thinking-expanded.png)和[查看来源](screenshots/web-sources.png)。截图中的企业、财务数据和网页均为虚构。测试副本未打包进应用。
+- macOS 与 iOS 模拟器 Release 构建通过，Mac 应用通过本地签名校验。未用真实密钥发起付费请求，未验证真机和线上检索结果。
+
 ## 2026-12-20 · 0.1.3 版本号更正
 
 macOS、iPhone 和 iPad 共用的 Debug 与 Release 配置统一设为版本 `0.1.3`、构建号 `4`。保留已有标签 `deepdesk-v0.1.2`。本次仅调整版本信息和文档，应用代码及数据格式保持不变。

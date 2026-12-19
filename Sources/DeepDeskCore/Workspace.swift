@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 protocol ChatService: Sendable {
-    func stream(apiKey: String, model: String, thinking: Bool, messages: [DeepSeekMessage]) -> AsyncThrowingStream<DeepSeekEvent, Error>
+    func stream(apiKey: String, model: String, thinking: Bool, messages: [DeepSeekMessage], web: WebMode) -> AsyncThrowingStream<DeepSeekEvent, Error>
     func balance(apiKey: String) async throws -> DeepSeekBalance
 }
 extension DeepSeekClient: ChatService {}
@@ -33,7 +33,8 @@ public final class Workspace {
     private var temporaryChat: Conversation?
     private var unsentID: UUID?
     // Stream every delta into this buffer. Only the periodic UI snapshot is observed.
-    @ObservationIgnored private var bufferedTurn: Turn?
+    @ObservationIgnored private var generationBuffer: ReplyBuffer?
+    @ObservationIgnored private var pendingRefresh: Task<Void, Never>?
     private var generation: Task<Void, Never>?
     private let history: LocalHistoryStore<Conversation>
     private let vault: any KeyStore
@@ -190,10 +191,14 @@ public final class Workspace {
         catch { errorMessage = error.localizedDescription; return false }
     }
 
-    public func send(model: String, thinking: Bool, retry: Bool = false) {
+    public func send(model: String, thinking: Bool, retry: Bool = false, web: WebMode = .off) {
         guard activeID == nil else { return }
         let prompt = retry ? (current?.turns.last?.question ?? "") : draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty else { return }
+        guard web == .off || DeepSeekClient.supportsWeb(model) else {
+            errorMessage = DeepSeekError.webUnsupported.localizedDescription
+            return
+        }
         let key: String
         do {
             guard let stored = try vault.read(), !stored.isEmpty else {
@@ -218,8 +223,8 @@ public final class Workspace {
             chat.title = Self.distinct(chat.title, among: Set(chats.map(\.title)))
         }
         if retry { chat.turns.removeLast() }
-        let messages = chat.context(asking: prompt)
-        let turn = Turn(question: prompt, model: model, thinking: thinking)
+        let messages = chat.context(asking: prompt, includeWebHistory: DeepSeekClient.supportsWeb(model))
+        let turn = Turn(question: prompt, model: model, thinking: thinking, web: web)
         chat.turns.append(turn)
         chat.updatedAt = Date()
         if temporary {
@@ -233,40 +238,46 @@ public final class Workspace {
         if !retry { draft = "" }
         let id = currentID
         activeID = id
-        bufferedTurn = turn
+        generationBuffer = ReplyBuffer(turn: turn)
         generation = Task { [weak self, client] in
             guard !Task.isCancelled else { return }
-            var lastPaint = Date.distantPast
             do {
-                let events = client.stream(apiKey: key, model: model, thinking: thinking, messages: messages)
+                let events = client.stream(apiKey: key, model: model, thinking: thinking, messages: messages, web: web)
                 for try await event in events {
                     try Task.checkCancellation()
                     guard let self else { return }
-                    switch event {
-                    case .reasoning(let fragment): bufferedTurn?.reasoning += fragment
-                    case .text(let fragment): bufferedTurn?.answer += fragment
-                    case .usage(let usage): bufferedTurn?.usage = usage
-                    case .finished(let reason): bufferedTurn?.finish(reason)
-                    }
-                    if Date().timeIntervalSince(lastPaint) >= 0.06, let bufferedTurn {
-                        update(id, turn: bufferedTurn)
-                        lastPaint = Date()
+                    let phaseChanged = generationBuffer?.receive(event) == true
+                    if phaseChanged {
+                        refresh(id)
+                    } else if pendingRefresh == nil {
+                        // Publish the tail even if the stream pauses for a slow web operation.
+                        pendingRefresh = Task { [weak self] in
+                            do { try await Task.sleep(for: .milliseconds(60)) }
+                            catch { return }
+                            self?.refresh(id)
+                        }
                     }
                 }
             } catch {
                 guard !Task.isCancelled else { return }
-                self?.bufferedTurn?.notice = (error as? DeepSeekError)?.localizedDescription ?? "请求未完成，请重试。"
+                self?.generationBuffer?.interrupt((error as? DeepSeekError)?.localizedDescription ?? "请求未完成，请重试。")
             }
-            guard !Task.isCancelled, let completed = self?.bufferedTurn else { return }
+            guard !Task.isCancelled, let completed = self?.generationBuffer?.turn else { return }
             self?.update(id, turn: completed, finished: true)
         }
     }
 
     public func stop() {
         generation?.cancel()
-        guard let id = activeID, var last = bufferedTurn else { return }
-        last.notice = "已停止生成。"
-        update(id, turn: last, finished: true)
+        guard let id = activeID else { return }
+        generationBuffer?.interrupt("已停止生成。")
+        if let last = generationBuffer?.turn { update(id, turn: last, finished: true) }
+    }
+
+    private func refresh(_ id: UUID) {
+        pendingRefresh?.cancel()
+        pendingRefresh = nil
+        if let turn = generationBuffer?.turn { update(id, turn: turn) }
     }
 
     private func update(_ id: UUID, turn: Turn, finished: Bool = false) {
@@ -278,7 +289,9 @@ public final class Workspace {
             if finished { persist(chats) }
         }
         if finished {
-            bufferedTurn = nil
+            pendingRefresh?.cancel()
+            pendingRefresh = nil
+            generationBuffer = nil
             activeID = nil
             generation = nil
         }

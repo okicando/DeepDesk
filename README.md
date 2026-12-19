@@ -61,6 +61,28 @@ open build/mac/Build/Products/Release/DeepDesk.app
 - **普通草稿**按会话自动保存。重启会恢复上次正在编辑的草稿，其他草稿可在各自会话中找回。新对话的第一条消息也能恢复，无需先发送。发送、清空输入框或删除会话会移除对应草稿。
 - **临时对话**可从侧栏或右上角菜单开启。临时消息和草稿不写入应用历史或草稿文件，退出后不会恢复。已发送的内容仍会传到 DeepSeek，手动复制或导出的内容也会留在剪贴板或文件中。
 
+### 深度思考与联网
+
+点输入框里的「深度思考」，发送后会自动预览模型返回的思考过程。回答正文开始时，预览会收起并显示用时。点标题可展开或收起本轮详情，手动展开后不会随正文出现而收起。
+
+联网默认关闭。点「智能搜索」开启，再点一次关闭，或点旁边的下拉箭头选择联网方式。切换会话或重启应用后，联网恢复关闭。联网使用同一把 API Key，选择 Pro 时需确认切换到 Flash 才能开启。
+
+| 联网方式 | 模型可用的工具 |
+| --- | --- |
+| 关闭联网 | 本轮不发起新的网页搜索或读取。 |
+| 智能搜索 | 模型按需搜索或阅读链接。与「深度思考」同时开启时，模型可分步搜索、打开结果并在网页内查找。 |
+| 只读链接 | 仅允许读取当前提问中的网址。服务端最多考虑前 10 个不同的网址，具体读取哪些由模型决定。 |
+
+搜索和网页读取由 DeepSeek 服务端执行，是否调用由模型决定。回答带来源时，可点「网页来源」区分「回答引用」和「其他网页」。客户端不会为展示来源自动访问第三方网站。点引用角标或来源列表中的条目会打开外部网页，请先核对域名。详见 [DeepSeek 联网工具文档](https://api-docs.deepseek.com/zh-cn/guides/web_tools/)。
+
+<p align="center">
+  <img src="docs/screenshots/thinking-live.png" width="31%" alt="思考预览与检索进度" />
+  <img src="docs/screenshots/web-reply.png" width="31%" alt="回答与引用角标" />
+  <img src="docs/screenshots/web-sources.png" width="31%" alt="网页来源" />
+</p>
+
+上图使用虚构数据演示。点「已思考」可[展开查看各步过程](docs/screenshots/thinking-expanded.png)。
+
 ### 公式阅读
 
 行内公式支持 `\(…\)` 和 `$…$`，独立公式支持 `\[…\]` 和 `$$…$$`。可横向滚动查看长公式，点右侧按钮复制公式源码。当前支持常见分式、上下标、根号和数学符号，复杂的 LaTeX 环境可能显示原文。复制整条答复或导出 Markdown 会保留原始标记，便于粘贴到其他编辑器。
@@ -71,15 +93,18 @@ open build/mac/Build/Products/Release/DeepDesk.app
 
 默认模型为 `deepseek-flash`，可切换到 `deepseek-v4-pro`。默认关闭深度思考。若 API 返回用量，回答下方会显示 token 总数。点按总数可查看输入和输出明细，Mac 上也可悬停查看。多轮对话会重复发送历史上下文，重新生成会发起新请求，停止生成也可能已有用量。价格和限制请以[模型与价格](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)与[开放平台账单](https://platform.deepseek.com/)为准。
 
+按[官方联网工具计费说明](https://api-docs.deepseek.com/zh-cn/guides/web_tools/#用量与计费)，搜索和抓取工具目前不单独收费，模型各步消耗的 token 仍会计费。服务端返回工具用量时，点按 token 总数可查看搜索和网页读取次数。
+
 | 数据 | 原生客户端如何处理 |
 | --- | --- |
 | API Key | 存入系统钥匙串，作为请求凭据仅发往 `https://api.deepseek.com`。移除本机密钥不会撤销平台上的密钥。不要把密钥贴进提问、源码或 Issue。 |
 | 文件与草稿 | 导入、脱敏、编辑和恢复都不会调用模型。普通会话输入框中的文字，包括确认加入的材料，保存在本机 `Application Support/DeepDesk/drafts.json`，**未做应用层加密**。疑似含有 API Key 的草稿暂停保存。未发送草稿不会出现在导出的聊天记录里。 |
-| 对话请求 | 发送系统提示、当前问题和本对话已成功完成的历史问答。思考过程、失败或中断的轮次不回传。没有自建日志服务或广告 SDK。 |
-| 普通历史 | 在应用的 `Application Support/DeepDesk/conversations.json` 保存提问、答复、思考过程和用量等，设有文件权限和排除备份标记，**未做应用层加密**。设置中可清除本机对话与草稿。 |
-| 导出与复制 | Markdown 导出含标题、问答、模型和异常提示，省略思考过程与密钥配置。导出文件和剪贴板由用户管理。删除对话不会删除外部副本或服务商已接收的数据。 |
+| 对话请求 | 发送系统提示、当前问题和本对话中成功完成的历史问答。失败或中断的轮次、最终一步的思考文本不回传。没有自建日志服务或广告 SDK。 |
+| 联网历史 | Flash 追问会回传已完成轮次的 `server_tool_calls`，含工具步骤中的思考、结果及可用的网页签名，供 DeepSeek 恢复曾读过的网页。**关闭联网后仍会回传这些历史信息**。如需隔离此前的网页内容，请新建对话。Pro 只回传文本问答。 |
+| 普通历史 | 在应用的 `Application Support/DeepDesk/conversations.json` 保存提问、答复、思考过程、联网步骤、来源、网页签名和用量等，设有文件权限和排除备份标记，**未做应用层加密**。设置中可清除本机对话与草稿。 |
+| 导出与复制 | Markdown 导出含标题、问答、模型、异常提示和引用网址，省略思考过程、工具签名与密钥配置。导出文件和剪贴板由用户管理。删除对话不会删除外部副本或服务商已接收的数据。 |
 
-涉及委托人、客户、交易或未公开信息时，先确认材料可交由第三方模型处理。脱敏工具不提供合规保证。模型输出仅作工作辅助，请由具备相应资质的人员复核重要结论。
+涉及委托人、客户、交易或未公开信息时，先确认材料可交由第三方模型处理。开启联网前，请检查提问和历史中可能被用于检索的敏感信息，不要粘贴含临时访问凭证的链接。脱敏工具不提供合规保证。模型输出仅作工作辅助，请由具备相应资质的人员复核重要结论。
 
 ## 开发与验证
 
@@ -99,7 +124,7 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
 | [核心测试](Tests/DeepDeskCoreTests) · [Mac 输入框测试](Tests/DeepDeskViewTests) · [iOS 界面测试](UITests) | 模拟网络、存储、会话状态、键盘事件与 iPhone 交互 |
 | [web](web/README.zh-CN.md) | 保留的上游静态网页版，独立运行，与原生客户端不共享数据 |
 
-原生版沿用上游的流式交互和会话分组思路，网络层采用官方 [Chat Completions](https://api-docs.deepseek.com/zh-cn/api/create-chat-completion/) 接口。网页示例的联网搜索、语音、图片、分支切换和历史 ZIP 导入尚未移植。网页端按上游设计把密钥保存在浏览器 localStorage，请区分两端的存储方式。
+原生版沿用上游的流式交互和会话分组思路，网络层采用官方 [Chat Completions](https://api-docs.deepseek.com/zh-cn/api/create-chat-completion/) 接口。「智能搜索」声明 `deepseek_web_search` 和 `deepseek_read_url`，「只读链接」只声明后者。网页示例的语音、图片、分支切换和历史 ZIP 导入尚未移植。网页端按上游设计把密钥保存在浏览器 localStorage，请区分两端的存储方式。
 
 贡献前请阅读[开发记录和验证步骤](docs/DEVELOPMENT.md)。欢迎通过 [Issues](https://github.com/okicando/DeepDesk/issues) 提交可复现的问题，示例请使用虚构材料。
 

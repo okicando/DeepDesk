@@ -6,6 +6,7 @@ struct TranscriptView: View {
     let pending: Bool
     let retry: () -> Void
     @State private var followsReply = true
+    @State private var contentHeight: CGFloat = 0
 
     var body: some View {
         GeometryReader { viewport in
@@ -16,7 +17,7 @@ struct TranscriptView: View {
                         ForEach(chat.turns) { turn in
                             let last = turn.id == chat.turns.last?.id
                             ExchangeView(turn: turn, compact: compact, pending: pending && last,
-                                         retry: last ? retry : nil)
+                                         retry: last ? retry : nil, onExpand: { followsReply = false })
                         }
                         Color.clear.frame(height: 1).id("end")
                     }
@@ -27,7 +28,9 @@ struct TranscriptView: View {
                     .background {
                         GeometryReader { content in
                             let frame = content.frame(in: .named(chat.id))
-                            Color.clear.onChange(of: frame) { previous, current in
+                            Color.clear.onChange(of: frame, initial: true) { previous, current in
+                                let previousHeight = contentHeight
+                                contentHeight = current.height
                                 // A growing reply moves the bottom edge. Scrolling back
                                 // to read moves the top edge down, so stop following.
                                 if current.maxY <= viewport.size.height + 24 {
@@ -35,7 +38,7 @@ struct TranscriptView: View {
                                 } else if current.minY > previous.minY + 1 {
                                     followsReply = false
                                 }
-                                if followsReply, current.height > previous.height {
+                                if followsReply, current.height > viewport.size.height, current.height > previousHeight {
                                     proxy.scrollTo("end", anchor: .bottom)
                                 }
                             }
@@ -44,13 +47,12 @@ struct TranscriptView: View {
                 }
                 .coordinateSpace(name: chat.id)
                 .scrollDismissesKeyboard(.interactively)
-                .onAppear { proxy.scrollTo("end", anchor: .bottom) }
                 .onChange(of: chat.turns.last?.id) {
                     followsReply = true
-                    proxy.scrollTo("end", anchor: .bottom)
+                    if contentHeight > viewport.size.height { proxy.scrollTo("end", anchor: .bottom) }
                 }
                 .onChange(of: viewport.size.height) {
-                    if followsReply { proxy.scrollTo("end", anchor: .bottom) }
+                    if followsReply && contentHeight > viewport.size.height { proxy.scrollTo("end", anchor: .bottom) }
                 }
                 .overlay(alignment: .bottom) {
                     if !followsReply {
@@ -80,8 +82,9 @@ private struct ExchangeView: View {
     let compact: Bool
     let pending: Bool
     let retry: (() -> Void)?
+    let onExpand: () -> Void
     @State private var expandedQuestion = false
-    @State private var expandedThought = false
+    @State private var showSources = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -92,27 +95,32 @@ private struct ExchangeView: View {
                     .font(.subheadline.weight(.semibold))
                 if pending {
                     ProgressView().controlSize(.small)
-                    Text(turn.thinking && turn.answer.isEmpty ? "正在思考" : "正在生成")
-                        .font(.caption).foregroundStyle(.secondary)
+                    if !turn.answer.isEmpty || (!turn.thinking && turn.reasoning.isEmpty && turn.webSteps.isEmpty) {
+                        Text("正在生成").font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             }
-            if !turn.reasoning.isEmpty {
-                DisclosureGroup(isExpanded: $expandedThought) {
-                    AnswerView(text: turn.reasoning)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, 6)
-                } label: {
-                    Label("思考过程", systemImage: "brain")
-                }
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .padding(12)
-                .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
-            }
+            ThinkingView(turn: turn, pending: pending, showSources: { showSources = true }, onExpand: onExpand)
             if !turn.answer.isEmpty {
-                AnswerView(text: turn.answer)
+                AnswerView(text: turn.answer, citations: turn.webCitations)
             }
             if !pending {
+                let references = turn.webReferences
+                if !references.isEmpty {
+                    Button { showSources = true } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "globe")
+                            Text("网页来源 · \(references.count)")
+                            Image(systemName: "chevron.right").font(.caption2)
+                        }
+                        .font(.callout.weight(.medium))
+                        .padding(.horizontal, 12).frame(minHeight: 32)
+                        .background(.primary.opacity(0.045), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("webSources")
+                }
                 if let notice = turn.notice {
                     Label(notice, systemImage: "info.circle")
                         .font(.callout).foregroundStyle(.secondary)
@@ -128,6 +136,7 @@ private struct ExchangeView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .sheet(isPresented: $showSources) { WebSourcesView(turn: turn) }
     }
 
     private var question: some View {
@@ -218,6 +227,17 @@ private struct UsageButton: View {
                 GridRow {
                     Text("输出")
                     Text(usage.completionTokens.formatted())
+                }
+                if let web = usage.serverToolUse {
+                    if web.toolSearch > 0 {
+                        GridRow { Text("搜索"); Text("\(web.toolSearch) 次") }
+                    }
+                    if web.toolFetch > 0 {
+                        GridRow { Text("网页读取"); Text("\(web.toolFetch) 次") }
+                    }
+                    if web.toolImageSearch > 0 {
+                        GridRow { Text("图片搜索"); Text("\(web.toolImageSearch) 次") }
+                    }
                 }
             }
             .font(.callout.monospacedDigit())

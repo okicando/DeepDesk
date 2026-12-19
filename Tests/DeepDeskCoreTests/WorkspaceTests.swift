@@ -73,6 +73,60 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(service.requests.count, 1)
     }
 
+    func testWebRoundTripFollowUpAndExportKeepBoundaries() async throws {
+        let url = "https://example.org/contract"
+        workspace.draft = "阅读 " + url
+        workspace.send(model: model, thinking: true, web: .readLinks)
+        try await waitFor { !self.service.requests.isEmpty }
+        let request = try XCTUnwrap(service.requests.first)
+        XCTAssertEqual(request.web, .readLinks)
+        let action = WebAction(type: "read_link", url: url)
+        let call = WebCall(index: 0, id: "s0", type: "deepseek_read_url", kind: "read_link",
+                           action: action, status: "completed", page: .init(url: url, title: "合同"),
+                           signature: "opaque-fixture")
+        let step = WebStep(index: 0, reasoningContent: "先查。", calls: [call])
+        let citation = WebCitation(url: url, startIndex: 0, endIndex: 2)
+        request.sink.yield(.reasoning("先查。"))
+        request.sink.yield(.web(.init(type: "step_reasoning_done", step: 0)))
+        request.sink.yield(.web(.init(type: "call_completed", step: 0, call: call)))
+        try await waitFor { self.workspace.current?.turns.last?.webSteps.first?.calls.first == call }
+        request.sink.yield(.reasoning("再核对。"))
+        try await waitFor { self.workspace.current?.turns.last?.reasoning == "先查。再核对。" }
+        XCTAssertTrue(workspace.current?.turns.last?.answer.isEmpty == true)
+        request.sink.yield(.text("已查"))
+        request.sink.yield(.webResult(steps: [step], citations: [citation]))
+        try await complete(request, answer: "。")
+        let restored = Workspace(history: history, vault: vault, client: service)
+        restored.select(workspace.currentID)
+        let chat = try XCTUnwrap(restored.current)
+        let turn = try XCTUnwrap(chat.turns.first)
+        XCTAssertEqual(turn.webMode, .readLinks)
+        XCTAssertEqual(turn.reasoning, "先查。再核对。")
+        XCTAssertNotNil(turn.thinkingSeconds)
+        XCTAssertEqual(turn.webSteps, [step])
+        XCTAssertEqual(turn.webCitations, [citation])
+        XCTAssertTrue(chat.markdown.contains("1. <" + url + ">"))
+        XCTAssertFalse(chat.markdown.contains("opaque-fixture"))
+        XCTAssertFalse(chat.markdown.contains("核对"))
+        XCTAssertNil(chat.context(asking: "问题", includeWebHistory: false)[2].serverToolCalls)
+        restored.draft = "请引用原文"
+        restored.send(model: model, thinking: false)
+        try await waitFor { self.service.requests.count == 2 }
+        let second = service.requests[1]
+        XCTAssertEqual(second.web, .off)
+        XCTAssertEqual(second.messages[2], .init(role: .assistant, content: "已查。", serverToolCalls: [step]))
+        restored.stop()
+    }
+
+    func testUnsupportedToolRequestKeepsDraftAndCreatesNoBillableTurn() async throws {
+        workspace.draft = "问题"
+        workspace.send(model: "deepseek-v4-pro", thinking: true, web: .smart)
+        XCTAssertEqual(workspace.errorMessage, DeepSeekError.webUnsupported.localizedDescription)
+        XCTAssertEqual(workspace.draft, "问题")
+        XCTAssertTrue(service.requests.isEmpty)
+        XCTAssertTrue(workspace.chats.isEmpty)
+    }
+
     func testMissingKeyAndPastedKeyNeverStartOrPersistAChat() async throws {
         vault.key = nil
         XCTAssertFalse(workspace.configured)
@@ -503,6 +557,7 @@ private final class OfflineChat: ChatService {
         let key: String
         let model: String
         let thinking: Bool
+        let web: WebMode
         let messages: [DeepSeekMessage]
         let sink: Stream.Continuation
     }
@@ -513,12 +568,12 @@ private final class OfflineChat: ChatService {
     var requests: [Request] { calls.withLock { $0 } }
     var cancellations: Int { cancelled.withLock { $0 } }
 
-    func stream(apiKey: String, model: String, thinking: Bool, messages: [DeepSeekMessage]) -> Stream {
+    func stream(apiKey: String, model: String, thinking: Bool, messages: [DeepSeekMessage], web: WebMode) -> Stream {
         let (stream, sink) = Stream.makeStream()
         sink.onTermination = { [cancelled] termination in
             if case .cancelled = termination { cancelled.withLock { $0 += 1 } }
         }
-        let request = Request(key: apiKey, model: model, thinking: thinking, messages: messages, sink: sink)
+        let request = Request(key: apiKey, model: model, thinking: thinking, web: web, messages: messages, sink: sink)
         calls.withLock { $0.append(request) }
         return stream
     }

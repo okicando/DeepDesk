@@ -68,6 +68,24 @@ final class DeepSeekClientTests: XCTestCase {
         ])
     }
 
+    func testFailedWebStreamPreservesUsageButNeverExposesServerError() async {
+        var received: [DeepSeekEvent] = []
+        do {
+            for try await event in client().stream(
+                apiKey: "web-error", model: "deepseek-flash", thinking: true, messages: messages, web: .smart
+            ) {
+                received.append(event)
+            }
+            XCTFail("Terminal stream error expected")
+        } catch {
+            XCTAssertEqual(error as? DeepSeekError, .stream)
+            XCTAssertFalse(error.localizedDescription.contains("sensitive"))
+        }
+        XCTAssertEqual(received, [
+            .usage(.init(promptTokens: 11, completionTokens: 1, totalTokens: 12, serverToolUse: .init(toolSearch: 1)))
+        ])
+    }
+
     func testUntrustedErrorBodiesAndBrokenStreams() async {
         let cases: [(String, DeepSeekError)] = [
             ("unauthorized", .http(401)), ("unpaid", .http(402)), ("busy", .http(429)),
@@ -154,6 +172,8 @@ private final class DeepSeekFixture: URLProtocol {
 
             data: [DONE]\r\r
             """
+        case "Bearer web-error":
+            body = #"data: {"error":{"message":"sensitive"},"choices":[],"usage":{"prompt_tokens":11,"completion_tokens":1,"total_tokens":12,"server_tool_use":{"tool_search":1}}}"# + "\n\n"
         case "Bearer unauthorized": status = 401
         case "Bearer unpaid": status = 402
         case "Bearer busy": status = 429

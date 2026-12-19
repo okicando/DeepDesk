@@ -4,8 +4,8 @@ import DeepDeskCore
 
 struct ComposerView: View {
     @Environment(Workspace.self) private var store
-    @Environment(\.dynamicTypeSize) private var typeSize
-    let model: String
+    @Binding var model: String
+    @Binding var web: WebMode
     @Binding var thinking: Bool
     var editing: FocusState<Bool>.Binding
     @State private var picker = false
@@ -48,7 +48,9 @@ struct ComposerView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 5)
             }
-            HStack(spacing: 8) {
+            HStack(spacing: 5) {
+                ModeControls(model: $model, thinking: $thinking, web: $web)
+                Spacer(minLength: 0)
                 tool("导入文件", symbol: "paperclip") { picker = true }
                     .disabled(reading)
                 if let original, store.draft == redacted {
@@ -61,23 +63,6 @@ struct ComposerView: View {
                     tool("本机脱敏", symbol: "checkmark.shield") { reviewRedaction() }
                         .disabled(store.draft.isEmpty || reading)
                 }
-                Button {
-                    thinking.toggle()
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "brain.head.profile")
-                        if !typeSize.isAccessibilitySize { Text("深度思考").lineLimit(1) }
-                    }
-                    .font(.subheadline.weight(.medium))
-                    .padding(.horizontal, 11)
-                    .frame(minHeight: 34)
-                    .foregroundStyle(thinking ? Color.deskBlue : Color.secondary)
-                    .background(thinking ? Color.deskBlue.opacity(0.11) : Color.primary.opacity(0.05), in: Capsule())
-                }
-                .accessibilityLabel("深度思考")
-                .accessibilityValue(thinking ? "已开启" : "已关闭")
-                .help("切换深度思考")
-                Spacer(minLength: 0)
                 if store.activeID == store.currentID {
                     Button { store.stop() } label: {
                         Image(systemName: "stop.fill").frame(width: 38, height: 38)
@@ -149,7 +134,7 @@ struct ComposerView: View {
         #else
         editing.wrappedValue = false
         #endif
-        store.send(model: model, thinking: thinking)
+        store.send(model: model, thinking: thinking, web: web)
     }
 
     private func tool(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {

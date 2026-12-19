@@ -47,6 +47,7 @@ public struct WorkspaceView: View {
     @State private var confirmRetry = false
     @AppStorage("model") private var model = DeepSeekClient.models[0]
     @AppStorage("thinking") private var thinking = false
+    @State private var web: WebMode = .off
     @FocusState private var editing: Bool
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var width
@@ -87,6 +88,10 @@ public struct WorkspaceView: View {
             }
         }
         .environment(store)
+        .onChange(of: model) { _, selected in
+            if !DeepSeekClient.supportsWeb(selected) { web = .off }
+        }
+        .onChange(of: store.currentID) { web = .off }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { store.flushDrafts() }
         }
@@ -109,7 +114,7 @@ public struct WorkspaceView: View {
         }
         .alert("重新生成最后一条回答？", isPresented: $confirmRetry) {
             Button("取消", role: .cancel) {}
-            Button("重新生成") { store.send(model: model, thinking: thinking, retry: true) }
+            Button("重新生成") { store.send(model: model, thinking: thinking, retry: true, web: web) }
         } message: { Text("将替换当前回答，并重新产生 API 用量。") }
         .fileExporter(isPresented: $export, document: Transcript(text: store.current?.markdown ?? ""),
                       contentType: .markdownText, defaultFilename: "DeepDesk.md") { result in
@@ -157,7 +162,7 @@ public struct WorkspaceView: View {
                     .buttonStyle(.borderless).font(.callout).padding(.top, 6)
                     .accessibilityHint("查看正在生成的对话")
             }
-            ComposerView(model: model, thinking: $thinking, editing: $editing)
+            ComposerView(model: $model, web: $web, thinking: $thinking, editing: $editing)
                 .id(store.currentID)
                 .frame(maxWidth: composerWidth)
                 .padding(.horizontal, compact ? 14 : 34)
@@ -205,6 +210,7 @@ public struct WorkspaceView: View {
                     #endif
                 }
                 .menuStyle(.borderlessButton)
+                .accessibilityIdentifier("modelMenu")
                 #if os(macOS)
                 .menuIndicator(.visible)
                 #else

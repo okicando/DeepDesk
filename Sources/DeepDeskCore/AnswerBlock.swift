@@ -16,13 +16,15 @@ public struct AnswerBlock: Sendable, Equatable {
     public let listDepth: Int
     public let marker: String?
 
-    public static func parse(_ source: String) -> [Self] {
+    public static func parse(_ source: String, citations: [WebCitation] = []) -> [Self] {
         guard !source.isEmpty else { return [] }
         let math = MathMarkup(source)
-        guard let document = try? AttributedString(markdown: math.markdown), !document.characters.isEmpty else {
+        let options = AttributedString.MarkdownParsingOptions(appliesSourcePositionAttributes: !citations.isEmpty)
+        guard let parsed = try? AttributedString(markdown: math.markdown, options: options), !parsed.characters.isEmpty else {
             return [Self(kind: .paragraph(AttributedString(source)), quoted: false, listDepth: 0, marker: nil)]
         }
 
+        let document = annotate(parsed, math: math, citations: citations)
         var blocks: [Self] = []
         var seenItems = Set<Int>()
         // A presentation intent groups all inline runs belonging to a paragraph or cell.
@@ -132,6 +134,7 @@ public struct AnswerBlock: Sendable, Equatable {
             }
             var text = AttributedString(raw)
             text.inlinePresentationIntent = run.inlinePresentationIntent
+            text[WebCitationMark.self] = run[WebCitationMark.self]
             if let url = run.link, let scheme = url.scheme?.lowercased(),
                ["https", "http"].contains(scheme), let host = url.host, !host.isEmpty {
                 text.link = url

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Text-only conversation turns. Thinking traces are never replayed as input.
+/// Chat Completions replays completed tool steps on assistant messages only.
 public struct DeepSeekMessage: Encodable, Equatable, Sendable {
     public enum Role: String, Encodable, Sendable {
         case system, user, assistant
@@ -8,10 +8,12 @@ public struct DeepSeekMessage: Encodable, Equatable, Sendable {
 
     public let role: Role
     public let content: String
+    public let serverToolCalls: [WebStep]?
 
-    public init(role: Role, content: String) {
+    public init(role: Role, content: String, serverToolCalls: [WebStep]? = nil) {
         self.role = role
         self.content = content
+        self.serverToolCalls = role == .assistant && serverToolCalls?.isEmpty == false ? serverToolCalls : nil
     }
 }
 
@@ -19,17 +21,21 @@ public struct DeepSeekUsage: Codable, Equatable, Sendable {
     public let promptTokens: Int
     public let completionTokens: Int
     public let totalTokens: Int
+    public let serverToolUse: WebToolUsage?
 
-    public init(promptTokens: Int, completionTokens: Int, totalTokens: Int) {
+    public init(promptTokens: Int, completionTokens: Int, totalTokens: Int, serverToolUse: WebToolUsage? = nil) {
         self.promptTokens = promptTokens
         self.completionTokens = completionTokens
         self.totalTokens = totalTokens
+        self.serverToolUse = serverToolUse
     }
 }
 
 public enum DeepSeekEvent: Equatable, Sendable {
     case reasoning(String)
     case text(String)
+    case web(WebEvent)
+    case webResult(steps: [WebStep], citations: [WebCitation])
     case usage(DeepSeekUsage)
     case finished(String)
 }
@@ -57,10 +63,13 @@ public struct DeepSeekBalance: Decodable, Equatable, Sendable {
 /// Keep response bodies, authentication headers and system error details out of UI and logs.
 public enum DeepSeekError: LocalizedError, Equatable, Sendable {
     case invalidKey, invalidRequest, invalidResponse, interrupted, stream, network, timeout
+    case webUnsupported
     case http(Int)
 
     public var errorDescription: String? {
         switch self {
+        case .webUnsupported:
+            return "联网功能仅支持 DeepSeek Flash，请切换模型后重试。"
         case .invalidKey, .http(401):
             return "API Key 无效，请在设置中检查密钥。"
         case .http(402):
@@ -104,6 +113,8 @@ public enum DeepSeekError: LocalizedError, Equatable, Sendable {
 
 public struct DeepSeekClient: Sendable {
     public static let models = ["deepseek-flash", "deepseek-v4-pro"]
+    public static func supportsWeb(_ model: String) -> Bool { model == "deepseek-flash" }
+
     private static let origin = URL(string: "https://api.deepseek.com")!
     private static let defaultSession: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
@@ -139,24 +150,25 @@ public struct DeepSeekClient: Sendable {
     }
 
     public func stream(
-        apiKey: String, model: String, thinking: Bool, messages: [DeepSeekMessage]
+        apiKey: String, model: String, thinking: Bool, messages: [DeepSeekMessage], web: WebMode = .off
     ) -> AsyncThrowingStream<DeepSeekEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
                     try Task.checkCancellation()
                     let request = try chatRequest(
-                        apiKey: apiKey, model: model, thinking: thinking, messages: messages
+                        apiKey: apiKey, model: model, thinking: thinking, messages: messages, web: web
                     )
                     let (bytes, response) = try await session.bytes(for: request, delegate: RejectRedirects())
                     defer { bytes.task.cancel() }
                     try validate(response, mimeType: "text/event-stream")
                     try await withTaskCancellationHandler {
-                        var decoder = DeepSeekStreamDecoder()
+                        var decoder = DeepSeekStreamDecoder(web: web)
                         for try await byte in bytes {
                             guard let events = try decoder.push(byte) else { continue }
                             try Task.checkCancellation()
                             for event in events { continuation.yield(event) }
+                            if decoder.serverFailed { throw DeepSeekError.stream }
                             if decoder.isFinished { break }
                         }
                         guard decoder.isFinished else { throw DeepSeekError.interrupted }
@@ -183,17 +195,23 @@ public struct DeepSeekClient: Sendable {
     }
 
     func chatRequest(
-        apiKey: String, model: String, thinking: Bool, messages: [DeepSeekMessage]
+        apiKey: String, model: String, thinking: Bool, messages: [DeepSeekMessage], web: WebMode = .off
     ) throws -> URLRequest {
         struct Body: Encodable {
             let model: String
             let messages: [DeepSeekMessage]
             let thinking: [String: String]
+            let tools: [[String: String]]?
             let stream = true
             let streamOptions = ["include_usage": true]
         }
 
         guard !messages.isEmpty, !model.isEmpty else { throw DeepSeekError.invalidRequest }
+        let supported = Self.supportsWeb(model)
+        guard supported || web == .off else { throw DeepSeekError.webUnsupported }
+        // Flash accepts previous server tool calls even with new tools disabled.
+        // Preserve the text but omit those extensions when switching to Pro.
+        let history = supported ? messages : messages.map { DeepSeekMessage(role: $0.role, content: $0.content) }
         var request = try request(path: "chat/completions", apiKey: apiKey)
         request.httpMethod = "POST"
         request.timeoutInterval = 120
@@ -202,7 +220,7 @@ public struct DeepSeekClient: Sendable {
         let encoder = JSONEncoder()
         encoder.keyEncodingStrategy = .convertToSnakeCase
         request.httpBody = try encoder.encode(Body(
-            model: model, messages: messages, thinking: ["type": thinking ? "enabled" : "disabled"]
+            model: model, messages: history, thinking: ["type": thinking ? "enabled" : "disabled"], tools: web.tools
         ))
         return request
     }
