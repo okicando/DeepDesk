@@ -24,13 +24,7 @@ struct ComposerView: View {
         VStack(spacing: 9) {
             VStack(spacing: 12) {
                 HStack(alignment: .top, spacing: 8) {
-                    TextField("输入问题，或导入材料…", text: $store.draft, axis: .vertical)
-                        .textFieldStyle(.plain)
-                        .font(.system(.body))
-                        .lineLimit(2...7)
-                        .autocorrectionDisabled()
-                        .focused(editing)
-                        .accessibilityIdentifier("prompt")
+                    PromptField(text: $store.draft, editing: editing, send: send)
                     if !store.draft.isEmpty {
                         Button {
                             preview = DraftReview(title: "编辑草稿", detail: "修改仅保留在当前草稿中。", text: store.draft)
@@ -85,10 +79,7 @@ struct ComposerView: View {
                                 .foregroundStyle(.white).background(Color.actionFill, in: Circle())
                         }.accessibilityLabel("停止生成").help("停止生成")
                     } else {
-                        Button {
-                            editing.wrappedValue = false
-                            store.send(model: model, thinking: thinking)
-                        } label: {
+                        Button(action: send) {
                             Image(systemName: "arrow.up").font(.title3.bold()).frame(width: 38, height: 38)
                                 .foregroundStyle(.white)
                                 .background(Color.actionFill.opacity(canSend ? 1 : 0.40), in: Circle())
@@ -96,7 +87,11 @@ struct ComposerView: View {
                         .disabled(!canSend)
                         .keyboardShortcut(.return, modifiers: .command)
                         .accessibilityLabel("发送").accessibilityIdentifier("send")
+                        #if os(macOS)
+                        .help("Enter 或 ⌘Enter 发送，⇧Enter 换行")
+                        #else
                         .help("发送 ⌘↩")
+                        #endif
                     }
                 }
             }
@@ -106,10 +101,13 @@ struct ComposerView: View {
             .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .stroke(editing.wrappedValue ? Color.deskBlue.opacity(0.48) : Color.primary.opacity(0.13), lineWidth: 1))
             .shadow(color: .black.opacity(0.055), radius: 12, y: 4)
-            Text(store.draft.count > 500
-                 ? "草稿 \(store.draft.count.formatted()) 字符 · 发送前请复核敏感信息"
-                 : "直连 DeepSeek · 请先脱敏并核实重要信息")
-                .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            #if os(macOS)
+            if editing.wrappedValue && store.draft.count <= 500 {
+                Text("Enter 发送 · Shift + Enter 换行 · 请先脱敏").font(.caption).foregroundStyle(.secondary)
+            } else { privacyHint }
+            #else
+            privacyHint
+            #endif
         }
         .onChange(of: store.draft) { _, value in
             if redacted != value { original = nil; redacted = nil }
@@ -145,6 +143,23 @@ struct ComposerView: View {
                 }
             }
         }
+    }
+
+    private var privacyHint: some View {
+        Text(store.draft.count > 500
+             ? "草稿 \(store.draft.count.formatted()) 字符 · 发送前请复核敏感信息"
+             : "直连 DeepSeek · 请先脱敏并核实重要信息")
+            .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+    }
+
+    private func send() {
+        guard canSend else { return }
+        #if os(macOS)
+        guard !PromptField.composing else { return }
+        #else
+        editing.wrappedValue = false
+        #endif
+        store.send(model: model, thinking: thinking)
     }
 
     private func tool(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {

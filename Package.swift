@@ -12,6 +12,7 @@ let package = Package(
     targets: [
         .target(name: "DeepDeskCore"),
         .target(name: "DeepDeskUI", dependencies: ["DeepDeskCore"]),
-        .testTarget(name: "DeepDeskCoreTests", dependencies: ["DeepDeskCore"])
+        .testTarget(name: "DeepDeskCoreTests", dependencies: ["DeepDeskCore"]),
+        .testTarget(name: "DeepDeskViewTests", dependencies: ["DeepDeskUI"])
     ]
 )

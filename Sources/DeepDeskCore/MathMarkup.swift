@@ -45,7 +45,7 @@ struct MathMarkup {
             // Do not treat two prices as a formula or a bare JSON array as display math.
             if group == 6, raw.first?.isNumber == true,
                !raw.contains(where: { "+=^*/_\\".contains($0) }) { continue }
-            if group == 7, raw.range(of: #"\\(?:d?frac|tfrac|sqrt|sum|times|cdot|approx|text|mathrm|int)\b|[a-zA-Z0-9)]\s*[=^]\s*[{(a-zA-Z0-9\\]"#, options: .regularExpression) == nil { continue }
+            if group == 7, raw.range(of: #"\\(?:d?frac|tfrac|sqrt|sum|times|cdot|approx|text|mathrm|int)\b|[\p{L}\p{N})]\s*[=^≈≤≥]\s*[{(\p{L}\p{N}\\+−-]"#, options: .regularExpression) == nil { continue }
 
             while scalar <= 0xFFFFD && used.contains(Unicode.Scalar(scalar)!) { scalar += 1 }
             guard scalar <= 0xFFFFD else { break }

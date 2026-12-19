@@ -20,6 +20,25 @@ final class DeepDeskUITests: XCTestCase {
     }
 
     @MainActor
+    func testMissingKeyKeepsDraftAfterSend() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        // Missing credentials route the regular send action to settings.
+        // Never submit from a simulator that has a configured key.
+        XCTAssertTrue(app.buttons["configureKey"].waitForExistence(timeout: 10))
+        let prompt = app.descendants(matching: .any).matching(identifier: "prompt").firstMatch
+        prompt.tap()
+        prompt.typeText("123456")
+        XCTAssertEqual(prompt.value as? String, "123456")
+        app.buttons["send"].tap()
+        XCTAssertTrue(app.secureTextFields["api-key"].waitForExistence(timeout: 5))
+        app.buttons["完成"].tap()
+        XCTAssertTrue(prompt.waitForExistence(timeout: 5))
+        XCTAssertEqual(prompt.value as? String, "123456")
+    }
+
+    @MainActor
     func testTemporaryTemplateAndLocalRedaction() {
         continueAfterFailure = false
         let app = XCUIApplication()

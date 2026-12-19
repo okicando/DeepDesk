@@ -27,7 +27,7 @@ open DeepDesk.xcodeproj
 1. 在 Xcode 选择 `DeepDesk` 方案和 `My Mac` 或 iPhone / iPad 模拟器，按 `⌘R` 运行。真机运行需在 Signing & Capabilities 中选择自己的 Team，必要时更换 Bundle Identifier。
 2. 在 [DeepSeek 开放平台](https://platform.deepseek.com/api_keys) 创建 API Key。点首页「配置 DeepSeek API Key」，粘贴到安全输入框。
 3. 点「验证并查余额」检查账户，再点「保存密钥」和「完成」。验证只访问[余额接口](https://api-docs.deepseek.com/zh-cn/api/get-user-balance/)，可跳过。保存密钥不会自动发送已有草稿。
-4. 选模板或直接提问，确认内容后点发送。Mac 可用 `⌘↩` 发送、`⌘N` 新建对话、`⌘,` 打开设置。顶部菜单可切换模型。
+4. 选模板或直接提问，确认内容后点发送。Mac 的主回车和小键盘 Enter 都可以发送，`⌘Enter` 仍可用。`Shift+Enter` 在光标处换行。选中文输入法候选字时，回车只确认输入。`⌘N` 新建对话，`⌘,` 打开设置。顶部菜单可切换模型。
 
 在本机用命令行构建并打开 Mac 版也可以运行以下命令。
 
@@ -52,9 +52,16 @@ open build/mac/Build/Products/Release/DeepDesk.app
 | 会议纪要 | 决议、未决问题、负责人、截止时间 |
 
 - **材料导入**支持 PDF 文字层、TXT、Markdown 和 CSV。单文件最多 10 MiB，提取上限 50,000 字符，PDF 最多 200 页，页码标记计入字符数。文本请使用 UTF-8 或带 BOM 的 UTF-16。遇到空白页、无文字层、复制受限或超出上限时会提示，扫描件需要先做 OCR。
+- **会话标题**取自材料里第一行有效内容，自动略过「【材料】」、PDF 页码和内置模板。同名会话加编号，例如「采购协议（2）」。旧版自动生成的占位标题会在打开新版时修复，无需重发材料。
 - **本机脱敏**按格式识别常见邮箱、中国大陆手机号、身份证号和长银行卡号，支持预览和撤销。可能遗漏、误判，姓名、公司、地址与案情等仍需手动处理。撤销入口保留到下一次编辑。
 - **对话**支持流式输出、深度思考、停止、重新生成最后一条回答、Markdown 表格和代码复制。一次只生成一条回复，可在生成期间切换普通对话。可搜索标题和问答正文，重命名、删除或导出单个对话。
 - **临时对话**可从侧栏或右上角菜单开启。离开后清除本机应用内的这次会话。临时模式下发送的内容同样会传到 DeepSeek。
+
+### 公式阅读
+
+行内公式支持 `\(…\)` 和 `$…$`，独立公式支持 `\[…\]` 和 `$$…$$`。可横向滚动查看长公式，点右侧按钮复制公式源码。当前支持常见分式、上下标、根号和数学符号，复杂的 LaTeX 环境可能显示原文。复制整条答复或导出 Markdown 会保留原始标记，便于粘贴到其他编辑器。
+
+<img src="docs/screenshots/formulas.png" alt="Mac 上的增长率、净现值和总体标准差公式排版示例" width="500" />
 
 ## 费用与数据
 
@@ -85,7 +92,7 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
 | [App](App) · [DeepDesk.xcodeproj](DeepDesk.xcodeproj) | 应用入口、图标、平台配置与共享方案 |
 | [DeepDeskCore](Sources/DeepDeskCore) | API、流式解码、会话状态、钥匙串、文件与脱敏 |
 | [DeepDeskUI](Sources/DeepDeskUI) | SwiftUI 工作台、输入框、设置、历史与 Markdown |
-| [单元测试](Tests/DeepDeskCoreTests) · [界面测试](UITests) | 模拟网络、存储、业务状态与 iPhone 交互 |
+| [核心测试](Tests/DeepDeskCoreTests) · [Mac 输入框测试](Tests/DeepDeskViewTests) · [iOS 界面测试](UITests) | 模拟网络、存储、会话状态、键盘事件与 iPhone 交互 |
 | [web](web/README.zh-CN.md) | 保留的上游静态网页版，独立运行，与原生客户端不共享数据 |
 
 原生版沿用上游的流式交互和会话分组思路，网络层采用官方 [Chat Completions](https://api-docs.deepseek.com/zh-cn/api/create-chat-completion/) 接口。网页示例的联网搜索、语音、图片、分支切换和历史 ZIP 导入尚未移植。网页端按上游设计把密钥保存在浏览器 localStorage，请区分两端的存储方式。

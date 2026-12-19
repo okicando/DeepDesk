@@ -12,6 +12,13 @@ final class MathTests: XCTestCase {
         XCTAssertEqual(MathExpression(formula).linear, "增长率 = (A-B) / B × 100%")
     }
 
+    func testPlainBracketFinancialEquationWithChineseLabels() {
+        let expression = "毛利率 = (营业收入 - 营业成本) / 营业收入"
+        let raw = "[\n\(expression)\n]"
+        XCTAssertEqual(AnswerBlock.parse(raw).map(\.kind),
+                       [.formula(source: expression, expression: .text(expression))])
+    }
+
     func testDisplayInParagraphAndAdjacentText() {
         let result = AnswerBlock.parse(#"先算\[x^2\]再算$$\sqrt{y}$$即可。"#)
         XCTAssertEqual(result.map(\.kind), [
