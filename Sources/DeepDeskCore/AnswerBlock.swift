@@ -7,6 +7,7 @@ public struct AnswerBlock: Sendable, Equatable {
         case heading(level: Int, title: AttributedString)
         case code(language: String?, source: String)
         case table(columns: [PresentationIntent.TableColumn], rows: [[Int: AttributedString]])
+        case formula(source: String, expression: MathExpression)
         case divider
     }
 
@@ -17,7 +18,8 @@ public struct AnswerBlock: Sendable, Equatable {
 
     public static func parse(_ source: String) -> [Self] {
         guard !source.isEmpty else { return [] }
-        guard let document = try? AttributedString(markdown: source), !document.characters.isEmpty else {
+        let math = MathMarkup(source)
+        guard let document = try? AttributedString(markdown: math.markdown), !document.characters.isEmpty else {
             return [Self(kind: .paragraph(AttributedString(source)), quoted: false, listDepth: 0, marker: nil)]
         }
 
@@ -29,21 +31,21 @@ public struct AnswerBlock: Sendable, Equatable {
         while index < spans.count {
             let (intent, range) = spans[index]
             let components = intent?.components ?? []
-            let kind: Kind
+            var kinds: [Kind] = []
             switch components.first?.kind {
             case .header(let level):
-                kind = .heading(level: level, title: inline(document[range]))
+                kinds = [.heading(level: level, title: inline(document[range], math: math))]
             case .codeBlock(let language):
                 var code = String(document[range].characters)
                 // Foundation adds a final newline even for a fence still being streamed.
                 if code.last == "\n" { code.removeLast() }
-                kind = .code(language: language, source: code)
+                kinds = [.code(language: language, source: math.restore(code, literal: true))]
             case .thematicBreak:
-                kind = .divider
+                kinds = [.divider]
             case .tableCell where components.count >= 3:
                 let table = components[2]
                 guard case .table(let columns) = table.kind else {
-                    kind = .paragraph(inline(document[range]))
+                    kinds = [.paragraph(inline(document[range], math: math))]
                     break
                 }
                 // Empty cells have no run. Preserve original column indices to keep
@@ -55,13 +57,13 @@ public struct AnswerBlock: Sendable, Equatable {
                     let row: Int
                     if case .tableRow(let number) = cell[1].kind { row = number } else { row = 0 }
                     while rows.count <= row { rows.append([:]) }
-                    rows[row][column] = inline(document[spans[index].1])
+                    rows[row][column] = inline(document[spans[index].1], math: math)
                     index += 1
                 }
                 index -= 1
-                kind = .table(columns: columns, rows: rows)
+                kinds = [.table(columns: columns, rows: rows)]
             default:
-                kind = .paragraph(inline(document[range]))
+                kinds = paragraphs(document[range], math: math)
             }
 
             let lists = components.filter { $0.kind == .orderedList || $0.kind == .unorderedList }
@@ -73,21 +75,47 @@ public struct AnswerBlock: Sendable, Equatable {
                 }
                 break
             }
-            blocks.append(Self(kind: kind, quoted: components.contains { $0.kind == .blockQuote },
-                               listDepth: lists.count, marker: marker))
+            for (position, kind) in kinds.enumerated() {
+                blocks.append(Self(kind: kind, quoted: components.contains { $0.kind == .blockQuote },
+                                   listDepth: lists.count, marker: position == 0 ? marker : nil))
+            }
             index += 1
         }
         return blocks
     }
 
-    private static func inline(_ slice: AttributedSubstring) -> AttributedString {
+    private static func paragraphs(_ slice: AttributedSubstring, math: MathMarkup) -> [Kind] {
+        guard !math.tokens.isEmpty else { return [.paragraph(inline(slice, math: math))] }
+        var sections: [Kind] = []
+        var start = slice.startIndex
+        func appendText(upTo end: AttributedString.Index) {
+            guard start < end else { return }
+            var body = inline(slice[start..<end], math: math)
+            // Foundation represents Markdown soft breaks as styled spaces until inline() runs.
+            while body.characters.first?.isNewline == true { body.characters.removeFirst() }
+            while body.characters.last?.isNewline == true { body.characters.removeLast() }
+            if !body.characters.isEmpty { sections.append(.paragraph(body)) }
+        }
+        for index in slice.characters.indices {
+            guard let match = math.tokens[slice.characters[index]], match.display,
+                  slice.runs[index].inlinePresentationIntent?.contains(.code) != true else { continue }
+            appendText(upTo: index)
+            sections.append(.formula(source: match.source, expression: match.expression))
+            start = slice.characters.index(after: index)
+        }
+        appendText(upTo: slice.endIndex)
+        return sections
+    }
+
+    private static func inline(_ slice: AttributedSubstring, math: MathMarkup) -> AttributedString {
         var result = AttributedString()
         for run in slice.runs {
             if run.inlinePresentationIntent?.contains(.softBreak) == true {
                 result.append(AttributedString("\n"))
                 continue
             }
-            let raw = String(slice[run.range].characters)
+            let raw = math.restore(String(slice[run.range].characters),
+                                   literal: run.inlinePresentationIntent?.contains(.code) == true)
             // CommonMark leaves compact Chinese labels like **风险：**未核实
             // unstyled. Only repair plain runs, never code or link targets.
             if run.inlinePresentationIntent == nil, run.link == nil, raw.contains("：**") {

@@ -62,6 +62,8 @@ struct AnswerView: View {
             CodeBlock(language: language, source: source)
         case let .table(columns, rows):
             AnswerTable(columns: columns, rows: rows)
+        case let .formula(source, expression):
+            MathView(source: source, expression: expression)
         case .divider:
             Divider()
         }

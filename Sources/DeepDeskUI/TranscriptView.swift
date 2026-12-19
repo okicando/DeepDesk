@@ -98,10 +98,8 @@ private struct ExchangeView: View {
             }
             if !turn.reasoning.isEmpty {
                 DisclosureGroup(isExpanded: $expandedThought) {
-                    Text(verbatim: turn.reasoning)
+                    AnswerView(text: turn.reasoning)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
-                        .lineSpacing(4)
                         .padding(.top, 6)
                 } label: {
                     Label("思考过程", systemImage: "brain")
