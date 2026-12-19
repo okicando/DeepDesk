@@ -159,7 +159,10 @@ struct HistoryView: View {
                 } else {
                     Image(systemName: "bubble.left").frame(width: 18).accessibilityHidden(true)
                 }
-                Text(chat.title).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                Text(verbatim: chat.title)
+                    .lineLimit(1).truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .help(chat.title)
             }
             .foregroundStyle(selected ? Color.deskBlue : .primary)
             .padding(.horizontal, 12).padding(.vertical, 10)

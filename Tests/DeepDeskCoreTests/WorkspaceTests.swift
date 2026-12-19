@@ -47,6 +47,31 @@ final class WorkspaceTests: XCTestCase {
         try await waitFor { self.workspace.activeID == nil }
     }
 
+    func testExistingImportTitlesAreRepairedWithoutRewritingArchiveOrRenames() async throws {
+        func legacy(_ title: String) -> Conversation {
+            let prompt = "【材料】\n【第 1 页】\n星河采购协议"
+            var chat = Conversation(id: UUID(), question: prompt)
+            chat.title = title
+            chat.turns = [Turn(question: prompt, model: model, thinking: false)]
+            return chat
+        }
+        let originals = [legacy("【材料】"), legacy("我方合同"), legacy("【材料】")]
+        try history.save(originals)
+        XCTAssertEqual(workspace.chats.map(\.title), ["星河采购协议（2）", "我方合同", "星河采购协议"])
+        XCTAssertEqual(workspace.chats.map(\.turns), originals.map(\.turns))
+        XCTAssertEqual(try history.load(), originals)
+        XCTAssertTrue(service.requests.isEmpty)
+
+        let prompt = OfficeTemplate.contract.prompt + "【材料】\n星河采购协议"
+        let request = try await send(prompt)
+        try await complete(request, answer: "请说明立场")
+        XCTAssertEqual(workspace.current?.title, "星河采购协议（3）")
+        XCTAssertEqual(workspace.current?.turns.first?.question, prompt)
+        let reopened = Workspace(history: history, vault: vault, client: service)
+        XCTAssertEqual(reopened.chats, workspace.chats)
+        XCTAssertEqual(service.requests.count, 1)
+    }
+
     func testMissingKeyAndPastedKeyNeverStartOrPersistAChat() async throws {
         vault.key = nil
         XCTAssertFalse(workspace.configured)

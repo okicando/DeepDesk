@@ -53,11 +53,28 @@ public final class Workspace {
         self.vault = vault
         self.client = client
         do {
-            chats = try history.load()
+            var restored = try history.load()
+            // Derive old placeholder titles in memory. Loading alone never rewrites the archive.
+            var reserved = Set(restored.map(\.title))
+            for index in restored.indices.reversed() where restored[index].repairLegacyTitle() {
+                restored[index].title = Self.distinct(restored[index].title, among: reserved)
+                reserved.insert(restored[index].title)
+            }
+            chats = restored
             historyLoaded = true
         } catch { errorMessage = error.localizedDescription }
         do { configured = try vault.read() != nil }
         catch { errorMessage = error.localizedDescription }
+    }
+
+    private static func distinct(_ base: String, among reserved: Set<String>) -> String {
+        var result = base
+        var number = 1
+        while reserved.contains(result) {
+            number += 1
+            result = "\(base)（\(number)）"
+        }
+        return result
     }
 
     public func saveKey(_ value: String) throws {
@@ -151,6 +168,9 @@ public final class Workspace {
         }
 
         var chat = current ?? Conversation(id: currentID, question: prompt)
+        if chat.turns.isEmpty && !temporary {
+            chat.title = Self.distinct(chat.title, among: Set(chats.map(\.title)))
+        }
         if retry { chat.turns.removeLast() }
         let messages = chat.context(asking: prompt)
         let turn = Turn(question: prompt, model: model, thinking: thinking)

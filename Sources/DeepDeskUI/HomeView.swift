@@ -2,22 +2,17 @@ import SwiftUI
 import DeepDeskCore
 
 private struct Template: Identifiable {
-    let title: String
+    let kind: OfficeTemplate
     let hint: String
     let symbol: String
     let color: Color
-    let prompt: String
-    var id: String { title }
+    var id: String { kind.rawValue }
 
     static let all: [Template] = [
-        .init(title: "合同审阅", hint: "核对条款与风险", symbol: "doc.text.magnifyingglass", color: .deskBlue,
-              prompt: "请从我方角度审阅以下合同。先询问缺失的签约立场和适用法域，再按风险排序，列出条款原文、潜在影响、建议改写和待确认事项。\n\n"),
-        .init(title: "财报分析", hint: "追踪指标与异常", symbol: "chart.xyaxis.line", color: Color(red: 0.03, green: 0.60, blue: 0.49),
-              prompt: "请分析以下财务资料，列出报告期、币种、单位和口径，比较收入、利润与经营现金流，展示计算过程并标注数据来源。将异常和待核实的原因分开列出。\n\n"),
-        .init(title: "案情梳理", hint: "整理时间线与证据", symbol: "building.columns", color: .indigo,
-              prompt: "请按时间整理以下案情，列出各方主张、争议焦点、对应证据与材料缺口，区分已证实的事实和当事人陈述，不推定缺失的事实。\n\n"),
-        .init(title: "会议纪要", hint: "提炼决议与待办", symbol: "list.bullet.clipboard", color: .orange,
-              prompt: "请将以下会议记录整理为讨论要点、已定事项、未决问题和行动清单。逐项标明负责人和截止时间，未明确的内容标注为待确认。\n\n")
+        .init(kind: .contract, hint: "核对条款与风险", symbol: "doc.text.magnifyingglass", color: .deskBlue),
+        .init(kind: .report, hint: "追踪指标与异常", symbol: "chart.xyaxis.line", color: Color(red: 0.03, green: 0.60, blue: 0.49)),
+        .init(kind: .timeline, hint: "整理时间线与证据", symbol: "building.columns", color: .indigo),
+        .init(kind: .meeting, hint: "提炼决议与待办", symbol: "list.bullet.clipboard", color: .orange)
     ]
 }
 
@@ -53,7 +48,7 @@ struct HomeView: View {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12),
                                              count: typeSize.isAccessibilitySize || geo.size.width < 350 ? 1 : 2), spacing: 12) {
                         ForEach(Template.all) { template in
-                            Button { apply(template.prompt) } label: {
+                            Button { apply(template.kind.prompt) } label: {
                                 VStack(alignment: .leading, spacing: 5) {
                                     HStack {
                                         Image(systemName: template.symbol).font(.system(size: 21, weight: .medium))
@@ -61,7 +56,7 @@ struct HomeView: View {
                                         Spacer()
                                         Image(systemName: "arrow.up.right").font(.caption).foregroundStyle(.tertiary)
                                     }.padding(.bottom, 5)
-                                    Text(template.title).font(.headline)
+                                    Text(template.kind.rawValue).font(.headline)
                                     Text(template.hint).font(.subheadline).foregroundStyle(.secondary)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -36,7 +36,20 @@ public struct Conversation: Identifiable, Codable, Equatable, Sendable {
 
     init(id: UUID, question: String) {
         self.id = id
-        title = String(question.prefix(38).prefix(while: { !$0.isNewline }))
+        title = ConversationTitle.suggest(for: question)
+    }
+
+    /// v0.1.0 had no manual-title flag. Only replace an exact old auto-title
+    /// when the first question confirms it was an import or built-in prompt.
+    @discardableResult
+    mutating func repairLegacyTitle() -> Bool {
+        guard let question = turns.first?.question,
+              title == ConversationTitle.firstLine(of: question),
+              ConversationTitle.isPlaceholder(title) else { return false }
+        let suggestion = ConversationTitle.suggest(for: question)
+        guard suggestion != title else { return false }
+        title = suggestion
+        return true
     }
 
     public var markdown: String {
