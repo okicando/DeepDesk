@@ -2,9 +2,11 @@
 
 ## 2026-12-20 · 应用图标
 
-[图标脚本](../Scripts/AppIcon.swift)改为从图片生成各尺寸资源。在仓库根目录运行 `swift Scripts/AppIcon.swift /path/to/icon.png` 导入至少 1024 × 1024 像素的正方形图片。不带参数时从现有 [iOS 主图](../App/Assets.xcassets/AppIcon.appiconset/iOS.png) 重建 Mac 图标和应用内标志。
+在仓库根目录运行 `swift Scripts/AppIcon.swift /path/to/icon.png` 导入至少 1024 × 1024 像素的正方形图片。[图标脚本](../Scripts/AppIcon.swift)会保存一份 [1024 像素的原图](../Scripts/AppIconSource.png)。不带参数运行 `swift Scripts/AppIcon.swift` 即可从这份原图重新导出全部资源，避免重复锐化。
 
-核对了 Mac 的 10 个图标槽位、iPhone 和 iPad 打包图标的不透明度，以及 [iPhone 模拟器主屏幕](screenshots/app-icon.png)上的显示效果。重复生成的文件内容一致。141 项离线测试、Mac 和 iOS 模拟器 Release 构建及本地签名校验通过。
+- Mac 的 128 像素图标在打包前就已偏软。改用 Accelerate 的高质量重采样，先将图案缩到目标尺寸，再对齐整数像素绘制圆角和阴影。首页和对话中的标志也从原图单独缩放。
+- 在 iPhone 和 iPad 模拟器上对比了分尺寸图标与通用图标。分尺寸文件单独查看很清晰，放到主屏幕后反而丢失细节。最终采用 1024 像素的通用不透明图标，导出时轻微增强边缘。见[三端更新前后对比](screenshots/icon-clarity.png)。
+- 检查了 Mac 的 10 个图标槽位，解包核对 128 像素图标与预览逐像素一致。在两台临时模拟器上并排安装新旧版本，检查主屏幕图标。重复生成的文件内容一致。141 项离线测试、Mac 双架构与 iOS 模拟器 Release 构建及本地签名校验通过。未在移动真机上验证。
 
 ## 2026-12-20 · 0.1.6 文件解析、会话标题与城市
 
