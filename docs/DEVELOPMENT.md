@@ -1,5 +1,9 @@
 # DeepDesk 开发记录
 
+## 2026-12-20 · 0.1.3 版本号更正
+
+macOS、iPhone 和 iPad 共用的 Debug 与 Release 配置统一设为版本 `0.1.3`、构建号 `4`。保留已有标签 `deepdesk-v0.1.2`。本次仅调整版本信息和文档，应用代码及数据格式保持不变。
+
 ## 2026-12-20 · 首页、对话与设置精简
 
 - [Mac 首页](screenshots/mac.png)把输入框和四个模板集中到窗口中央，进入对话后输入框回到底部。[iPhone](screenshots/iphone.png) 和 [iPad](screenshots/ipad.png) 保留底部输入框，大字号下模板改为单列。
