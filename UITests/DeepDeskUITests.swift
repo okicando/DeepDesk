@@ -20,7 +20,7 @@ final class DeepDeskUITests: XCTestCase {
     }
 
     @MainActor
-    func testMissingKeyKeepsDraftAfterSend() {
+    func testMissingKeyKeepsDraftAfterSendAndRelaunch() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launch()
@@ -36,6 +36,16 @@ final class DeepDeskUITests: XCTestCase {
         app.buttons["完成"].tap()
         XCTAssertTrue(prompt.waitForExistence(timeout: 5))
         XCTAssertEqual(prompt.value as? String, "123456")
+
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(prompt.waitForExistence(timeout: 10))
+        XCTAssertEqual(prompt.value as? String, "123456")
+        app.buttons["新对话"].firstMatch.tap()
+        let alert = app.alerts["放弃未发送的草稿？"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        alert.buttons["继续"].tap()
+        XCTAssertFalse(app.buttons["send"].isEnabled)
     }
 
     @MainActor
@@ -63,5 +73,12 @@ final class DeepDeskUITests: XCTestCase {
         XCTAssertTrue(app.buttons["撤销脱敏"].waitForExistence(timeout: 5))
         XCTAssertTrue((prompt.value as? String)?.contains("[邮箱1]") == true)
         XCTAssertFalse((prompt.value as? String)?.contains("example.com") == true)
+
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(prompt.waitForExistence(timeout: 10))
+        XCTAssertFalse((prompt.value as? String)?.contains("审阅以下合同") == true)
+        XCTAssertFalse((prompt.value as? String)?.contains("[邮箱1]") == true)
+        XCTAssertFalse(app.staticTexts["临时对话 · 离开即清除本机记录"].exists)
     }
 }

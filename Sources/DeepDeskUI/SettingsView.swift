@@ -80,7 +80,7 @@ struct SettingsView: View {
                     Button("清除所有对话与草稿", role: .destructive) { deletion = .history; confirm = true }
                     Link("开源代码与隐私说明", destination: URL(string: "https://github.com/okicando/DeepDesk")!)
                 } header: { Text("本机数据") } footer: {
-                    Text("普通对话以 JSON 保存在本机，未额外加密。临时对话不会写入历史。仅发送获授权的材料，重要法律和财务结论请由专业人员复核。")
+                    Text("普通对话和草稿存于本机，未额外加密。临时对话不会写入历史。仅发送获授权的材料，重要法律和财务结论请由专业人员复核。")
                 }
             }
             .formStyle(.grouped)
@@ -119,7 +119,7 @@ struct SettingsView: View {
                     }
                 }
             } message: {
-                Text(deletion == .key ? "不会撤销开放平台上的密钥，也不会清除对话。" : "此操作无法撤销，将停止当前生成并删除本机对话。API Key 会保留。")
+                Text(deletion == .key ? "不会撤销开放平台上的密钥，也不会清除对话。" : "此操作无法撤销，将停止当前生成并删除本机对话与草稿。API Key 会保留。")
             }
         }
         #if os(macOS)

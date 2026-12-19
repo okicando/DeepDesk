@@ -38,6 +38,7 @@ func modelName(_ model: String) -> String {
 
 @MainActor
 public struct WorkspaceView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @State private var store = Workspace()
     @State private var showHistory = false
     @State private var export = false
@@ -86,6 +87,15 @@ public struct WorkspaceView: View {
             }
         }
         .environment(store)
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { store.flushDrafts() }
+        }
+        .onDisappear { store.flushDrafts() }
+        #if os(macOS)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+            store.flushDrafts()
+        }
+        #endif
         .tint(.deskBlue)
         .sheet(isPresented: $store.showSettings) { SettingsView().environment(store) }
         .alert("DeepDesk", isPresented: keyAlert) {
@@ -95,7 +105,7 @@ public struct WorkspaceView: View {
             Button("取消", role: .cancel) { next = nil }
             Button("继续", role: .destructive) { if let next { move(to: next) } }
         } message: {
-            Text(store.temporary ? "离开后会停止这次生成，并清除本次临时对话和草稿。" : "新对话里的草稿尚未保存，离开后将清除。")
+            Text(store.temporary ? "离开后会停止这次生成，并清除本次临时对话和草稿。" : "将删除这份新对话草稿。")
         }
         .alert("重新生成最后一条回答？", isPresented: $confirmRetry) {
             Button("取消", role: .cancel) {}
