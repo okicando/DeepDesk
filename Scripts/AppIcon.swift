@@ -1,74 +1,67 @@
-// Run from the repository root with "swift Scripts/AppIcon.swift" on macOS.
-import AppKit
+// From the repository root on macOS:
+//   swift Scripts/AppIcon.swift path/to/square.png   (import new artwork)
+//   swift Scripts/AppIcon.swift                      (rebuild from the iOS master)
+import CoreGraphics
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
-let root = URL(fileURLWithPath: "App/Assets.xcassets/AppIcon.appiconset", isDirectory: true)
+let assets = URL(fileURLWithPath: "App/Assets.xcassets", isDirectory: true)
+let icons = assets.appending(path: "AppIcon.appiconset")
+let master = icons.appending(path: "iOS.png")
 let space = CGColorSpace(name: CGColorSpace.sRGB)!
-func rgb(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> CGColor {
-    CGColor(colorSpace: space, components: [r / 255, g / 255, b / 255, 1])!
-}
-func render(_ pixels: Int, mac: Bool, destination: URL = root) throws -> String {
-    let g = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                      bitmapInfo: mac ? CGImageAlphaInfo.premultipliedLast.rawValue : CGImageAlphaInfo.noneSkipLast.rawValue)!
-    let scale = CGFloat(pixels) / 1024
-    g.translateBy(x: 0, y: CGFloat(pixels))
-    g.scaleBy(x: scale, y: -scale)
-    if mac {
-        g.translateBy(x: 92, y: 92)
-        g.scaleBy(x: 840 / 1024, y: 840 / 1024)
-        let path = CGPath(roundedRect: CGRect(x: 0, y: 0, width: 1024, height: 1024), cornerWidth: 224, cornerHeight: 224, transform: nil)
-        g.saveGState()
-        g.setShadow(offset: CGSize(width: 0, height: -14 * scale), blur: 36 * scale, color: CGColor(gray: 0, alpha: 0.25))
-        g.addPath(path)
-        g.fillPath()
-        g.restoreGState()
-        g.addPath(path)
-        g.clip()
+
+func load(_ url: URL) throws -> CGImage {
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+          let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+          image.width == image.height, image.width >= 1024 else {
+        throw CocoaError(.fileReadCorruptFile, userInfo: [
+            NSLocalizedDescriptionKey: "请选择至少 1024 × 1024 像素的正方形图片。"
+        ])
     }
-    func gradient(_ colors: [CGColor], from: CGPoint, to: CGPoint) {
-        let gradient = CGGradient(colorsSpace: space, colors: colors as CFArray, locations: nil)!
-        g.drawLinearGradient(gradient, start: from, end: to, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
-    }
-    gradient([rgb(67, 155, 255), rgb(41, 94, 246), rgb(38, 43, 189)], from: .zero, to: CGPoint(x: 850, y: 1024))
-    // A continuous paper ribbon folded into a letter D and a speech tail.
-    g.saveGState()
-    g.move(to: CGPoint(x: 230, y: 798))
-    g.addLine(to: CGPoint(x: 230, y: 456))
-    g.addQuadCurve(to: CGPoint(x: 276, y: 397), control: CGPoint(x: 230, y: 410))
-    g.addLine(to: CGPoint(x: 484, y: 323))
-    g.addLine(to: CGPoint(x: 484, y: 675))
-    g.addLine(to: CGPoint(x: 260, y: 816))
-    g.addQuadCurve(to: CGPoint(x: 230, y: 798), control: CGPoint(x: 230, y: 834))
-    g.clip()
-    gradient([rgb(80, 237, 246), rgb(55, 155, 247), rgb(151, 239, 255)], from: CGPoint(x: 295, y: 370), to: CGPoint(x: 450, y: 748))
-    g.restoreGState()
-    g.saveGState()
-    g.move(to: CGPoint(x: 222, y: 285))
-    g.addQuadCurve(to: CGPoint(x: 256, y: 225), control: CGPoint(x: 186, y: 225))
-    g.addLine(to: CGPoint(x: 531, y: 225))
-    g.addCurve(to: CGPoint(x: 536, y: 770), control1: CGPoint(x: 924, y: 225), control2: CGPoint(x: 924, y: 770))
-    g.addLine(to: CGPoint(x: 342, y: 770))
-    g.addLine(to: CGPoint(x: 457, y: 638))
-    g.addQuadCurve(to: CGPoint(x: 502, y: 619), control: CGPoint(x: 476, y: 619))
-    g.addLine(to: CGPoint(x: 533, y: 619))
-    g.addCurve(to: CGPoint(x: 533, y: 376), control1: CGPoint(x: 713, y: 619), control2: CGPoint(x: 713, y: 376))
-    g.addLine(to: CGPoint(x: 337, y: 376))
-    g.addQuadCurve(to: CGPoint(x: 292, y: 363), control: CGPoint(x: 307, y: 376))
-    g.closePath()
-    g.clip()
-    gradient([rgb(255, 255, 255), rgb(250, 254, 255), rgb(184, 219, 255)], from: CGPoint(x: 507, y: 375), to: CGPoint(x: 451, y: 776))
-    g.restoreGState()
-    let name = mac ? "Mac-\(pixels).png" : "iOS.png"
-    let rep = NSBitmapImageRep(cgImage: g.makeImage()!)
-    try rep.representation(using: .png, properties: [:])!.write(to: destination.appending(path: name))
-    return name
+    return image
 }
 
-var images = [["idiom": "universal", "platform": "ios", "size": "1024x1024", "filename": try render(1024, mac: false)]]
-for size in [16, 32, 128, 256, 512] {
-    for scale in [1, 2] {
-        images.append(["idiom": "mac", "size": "\(size)x\(size)", "scale": "\(scale)x", "filename": try render(size * scale, mac: true)])
+func render(_ image: CGImage, pixels: Int, mac: Bool = false, to url: URL) throws {
+    let alpha: CGImageAlphaInfo = mac ? .premultipliedLast : .noneSkipLast
+    let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8,
+                            bytesPerRow: 0, space: space, bitmapInfo: alpha.rawValue)!
+    let scale = CGFloat(pixels) / 1024
+    context.scaleBy(x: scale, y: scale)
+    context.interpolationQuality = .high
+    let canvas = CGRect(x: 0, y: 0, width: 1024, height: 1024)
+    if mac {
+        // Leave room for the Dock shadow and match the artwork's rounded edge.
+        let tile = canvas.insetBy(dx: 92, dy: 92)
+        let edge = CGPath(roundedRect: tile, cornerWidth: 214, cornerHeight: 214, transform: nil)
+        context.saveGState()
+        context.setShadow(offset: CGSize(width: 0, height: -14 * scale),
+                          blur: 36 * scale, color: CGColor(gray: 0, alpha: 0.25))
+        context.addPath(edge)
+        context.fillPath()
+        context.restoreGState()
+        context.addPath(edge)
+        context.clip()
+        context.draw(image, in: tile)
+    } else {
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(canvas)
+        context.draw(image, in: canvas)
     }
+
+    let png = NSMutableData()
+    guard let output = CGImageDestinationCreateWithData(png, UTType.png.identifier as CFString, 1, nil),
+          let result = context.makeImage() else { throw CocoaError(.fileWriteUnknown) }
+    CGImageDestinationAddImage(output, result, nil)
+    guard CGImageDestinationFinalize(output) else { throw CocoaError(.fileWriteUnknown) }
+    try png.write(to: url, options: .atomic)
 }
-try JSONSerialization.data(withJSONObject: ["images": images, "info": ["version": 1, "author": "xcode"]], options: [.prettyPrinted, .sortedKeys]).write(to: root.appending(path: "Contents.json"))
-let mark = root.deletingLastPathComponent().appending(path: "Mark.imageset")
-_ = try render(256, mac: false, destination: mark)
+
+if let path = CommandLine.arguments.dropFirst().first {
+    try render(load(URL(fileURLWithPath: path)), pixels: 1024, to: master)
+}
+let artwork = try load(master)
+for size in [16, 32, 64, 128, 256, 512, 1024] {
+    try render(artwork, pixels: size, mac: true, to: icons.appending(path: "Mac-\(size).png"))
+}
+try render(artwork, pixels: 256, to: assets.appending(path: "Mark.imageset/iOS.png"))

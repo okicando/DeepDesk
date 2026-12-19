@@ -1,5 +1,11 @@
 # DeepDesk 开发记录
 
+## 2026-12-20 · 应用图标
+
+[图标脚本](../Scripts/AppIcon.swift)改为从图片生成各尺寸资源。在仓库根目录运行 `swift Scripts/AppIcon.swift /path/to/icon.png` 导入至少 1024 × 1024 像素的正方形图片。不带参数时从现有 [iOS 主图](../App/Assets.xcassets/AppIcon.appiconset/iOS.png) 重建 Mac 图标和应用内标志。
+
+核对了 Mac 的 10 个图标槽位、iPhone 和 iPad 打包图标的不透明度，以及 [iPhone 模拟器主屏幕](screenshots/app-icon.png)上的显示效果。重复生成的文件内容一致。141 项离线测试、Mac 和 iOS 模拟器 Release 构建及本地签名校验通过。
+
 ## 2026-12-20 · 0.1.6 文件解析、会话标题与城市
 
 ### 上传与解析

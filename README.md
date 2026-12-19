@@ -12,9 +12,9 @@ DeepDesk 是基于 [deepseek-ai/chat-demo](https://github.com/deepseek-ai/chat-d
   <img src="docs/screenshots/mac.png" alt="Mac 首页的输入框和四个工作模板，侧栏为示例对话" width="88%" />
 </p>
 <p align="center">
-  <img src="docs/screenshots/iphone.png" alt="iPhone 浅色模式下的工作模板和输入框" width="34%" />
+  <img src="docs/screenshots/iphone.png" alt="iPhone 深色模式下的工作模板和输入框" width="34%" />
   &nbsp;&nbsp;
-  <img src="docs/screenshots/ipad.png" alt="iPad 深色模式下的对话侧栏和工作台" width="51%" />
+  <img src="docs/screenshots/ipad.png" alt="iPad 浅色模式下的对话侧栏和工作台" width="51%" />
 </p>
 
 ## 快速开始
