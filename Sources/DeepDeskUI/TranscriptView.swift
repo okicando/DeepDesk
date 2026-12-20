@@ -13,7 +13,7 @@ struct TranscriptView: View {
             let compact = viewport.size.width < 540
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 32) {
+                    VStack(alignment: .leading, spacing: 32) {
                         ForEach(chat.turns) { turn in
                             let last = turn.id == chat.turns.last?.id
                             ExchangeView(turn: turn, compact: compact, pending: pending && last,
@@ -39,13 +39,14 @@ struct TranscriptView: View {
                                 } else if current.minY > previous.minY + 1 {
                                     followsReply = false
                                 }
-                                if followsReply, current.height > viewport.size.height, current.height > previousHeight {
+                                if pending, followsReply, current.height > viewport.size.height, current.height > previousHeight {
                                     proxy.scrollTo("end", anchor: .bottom)
                                 }
                             }
                         }
                     }
                 }
+                .defaultScrollAnchor(.bottom)
                 .coordinateSpace(name: chat.id)
                 .scrollDismissesKeyboard(.interactively)
                 .onChange(of: chat.turns.last?.id) {
