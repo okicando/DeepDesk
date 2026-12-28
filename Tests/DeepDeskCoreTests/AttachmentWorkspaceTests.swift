@@ -48,8 +48,8 @@ final class AttachmentWorkspaceTests: XCTestCase {
         return try XCTUnwrap(service.calls.last)
     }
 
-    private func complete(_ call: AttachmentService.Call, title: String? = nil) async throws {
-        call.sink.yield(.text("回答"))
+    private func complete(_ call: AttachmentService.Call, title: String? = nil, answer: String = "回答") async throws {
+        call.sink.yield(.text(answer))
         if let title { call.sink.yield(.title(title)) }
         call.sink.yield(.finished("stop"))
         call.sink.finish()
@@ -155,6 +155,123 @@ final class AttachmentWorkspaceTests: XCTestCase {
         XCTAssertEqual(service.uploads.count, 2)
     }
 
+    func testCancellingOrLeavingAnEditDiscardsOnlyItsNewUploads() async throws {
+        let sent = try await upload("原件.pdf")
+        let request = try await send("原问题")
+        try await complete(request)
+        let original = try XCTUnwrap(store.current)
+        let turnID = try XCTUnwrap(original.turns.first?.id)
+        let draft = try await upload("草稿附件.txt")
+        store.draft = "未发送的追问"
+
+        XCTAssertTrue(store.editMessage(turnID))
+        XCTAssertEqual(store.editingTurnID, turnID)
+        XCTAssertEqual(store.inputText, "原问题")
+        XCTAssertEqual(store.editingFiles, [sent])
+        XCTAssertTrue(store.attachments.isEmpty)
+        store.inputText = "改写中"
+        store.removeEditingFile(sent.id)
+        XCTAssertTrue(store.editingFiles.isEmpty)
+        let replacement = try await upload("替换件.pdf")
+        XCTAssertEqual(store.attachments.compactMap(\.file), [replacement])
+        XCTAssertEqual(store.draft, "未发送的追问")
+        store.cancelEdit()
+        try await waitFor { self.service.deleted == [replacement.id] }
+        XCTAssertNil(store.editingTurnID)
+        XCTAssertEqual(store.inputText, "未发送的追问")
+        XCTAssertEqual(store.attachments.compactMap(\.file), [draft])
+        XCTAssertEqual(store.current, original)
+
+        XCTAssertTrue(store.editMessage(turnID))
+        XCTAssertEqual(store.editingFiles, [sent])
+        let abandoned = try await upload("另一个版本.pdf")
+        store.select()
+        try await waitFor { self.service.deleted.count == 2 }
+        XCTAssertEqual(Set(service.deleted), [replacement.id, abandoned.id])
+        XCTAssertNil(store.editingTurnID)
+        store.select(original.id)
+        XCTAssertEqual(store.inputText, "未发送的追问")
+        XCTAssertEqual(store.attachments.compactMap(\.file), [draft])
+        XCTAssertEqual(try history.load(), [original])
+        XCTAssertEqual(service.calls.count, 1)
+    }
+
+    func testSendingAnEditUsesItsOwnUploadsAndRestoresTheOriginalDraft() async throws {
+        let sent = try await upload("原合同.pdf")
+        let first = try await send("审阅原合同")
+        try await complete(first)
+        let original = try XCTUnwrap(store.current?.turns.first)
+        let draft = try await upload("稍后再用.csv")
+        store.draft = "下一轮再问"
+        XCTAssertTrue(store.editMessage(original.id))
+        store.inputText = "审阅修订版"
+        store.removeEditingFile(sent.id)
+        let replacement = try await upload("修订版.pdf")
+        let edit = try await send()
+        XCTAssertEqual(edit.messages.filter { $0.role == .user || $0.role == .assistant },
+                       [.init(role: .user, content: "审阅修订版", fileIDs: [replacement.id])])
+        try await complete(edit, answer: "修订版批注")
+        XCTAssertNil(store.editingTurnID)
+        XCTAssertEqual(store.inputText, "下一轮再问")
+        XCTAssertEqual(store.attachments.compactMap(\.file), [draft])
+        let revised = try XCTUnwrap(store.current?.turns.first)
+        XCTAssertEqual(revised.files, [replacement])
+        XCTAssertEqual(revised.answer, "修订版批注")
+        XCTAssertTrue(store.switchVersion(of: revised.id, to: 0))
+        XCTAssertEqual(store.current?.turns, [original])
+        XCTAssertEqual(store.attachments.compactMap(\.file), [draft])
+        XCTAssertTrue(service.deleted.isEmpty)
+        XCTAssertEqual(service.uploads.count, 3)
+    }
+
+    func testEditingWithFewerAttachmentsKeepsOtherVersionsAndDraftFilesUntilPurge() async throws {
+        let kept = try await upload("共同条款.pdf")
+        let omitted = try await upload("旧版附件.docx")
+        let first = try await send("比较两份文件")
+        try await complete(first)
+        let chatID = store.currentID
+        let originalID = try XCTUnwrap(store.current?.turns.first?.id)
+        let later = try await upload("后续补充.csv")
+        let followUp = try await send("核对补充文件")
+        try await complete(followUp)
+        let draft = try await upload("尚未发送.txt")
+        store.draft = "下一轮再用"
+        store.flushDrafts()
+
+        XCTAssertEqual(store.remainingFiles, 16)
+        XCTAssertTrue(store.editMessage(originalID))
+        XCTAssertEqual(store.remainingFiles, 18)
+        store.removeEditingFile(omitted.id)
+        XCTAssertEqual(store.remainingFiles, 19)
+        store.cancelEdit()
+        XCTAssertEqual(store.remainingFiles, 16)
+        XCTAssertTrue(store.regenerate(originalID, question: "只看条款", files: [kept], model: flash, thinking: false))
+        try await waitFor { self.service.calls.count == 3 }
+        let edit = try XCTUnwrap(service.calls.last)
+        XCTAssertFalse(edit.title)
+        XCTAssertEqual(edit.messages.filter { $0.role == .user },
+                       [.init(role: .user, content: "只看条款", fileIDs: [kept.id])])
+        try await complete(edit)
+        store.flushDrafts()
+        store = Workspace(history: history, vault: vault, client: service, files: service)
+        XCTAssertEqual(store.currentID, chatID)
+        XCTAssertEqual(store.draft, "下一轮再用")
+        XCTAssertEqual(store.attachments.compactMap(\.file), [draft])
+        XCTAssertEqual(store.current?.referenceFiles, [kept])
+        let editedID = try XCTUnwrap(store.current?.turns.first?.id)
+        XCTAssertTrue(store.switchVersion(of: editedID, to: 0))
+        XCTAssertEqual(store.current?.referenceFiles, [kept, omitted, later])
+        XCTAssertTrue(store.switchVersion(of: originalID, to: 1))
+        XCTAssertEqual(store.current?.referenceFiles, [kept])
+        XCTAssertEqual(service.uploads.count, 4)
+
+        store.delete(chatID)
+        XCTAssertTrue(service.deleted.isEmpty)
+        store.deletePermanently(chatID)
+        try await waitFor { self.service.deleted.count == 4 }
+        XCTAssertEqual(Set(service.deleted), [kept.id, omitted.id, later.id, draft.id])
+    }
+
     func testManualRenameWinsWhileGenerationMovesToBackground() async throws {
         let first = try await send("合同审阅")
         let id = store.currentID
@@ -256,6 +373,13 @@ final class AttachmentWorkspaceTests: XCTestCase {
         let first = try await send("临时问题")
         XCTAssertFalse(first.title)
         try await complete(first)
+        let originalID = try XCTUnwrap(store.current?.turns.first?.id)
+        XCTAssertTrue(store.regenerate(originalID, files: [], model: flash, thinking: false))
+        try await waitFor { self.service.calls.count == 2 }
+        let edit = try XCTUnwrap(service.calls.last)
+        XCTAssertTrue(edit.messages.allSatisfy { $0.fileIDs.isEmpty })
+        try await complete(edit)
+        XCTAssertTrue(service.deleted.isEmpty)
         let draft = try await upload("临时草稿.xlsx")
         store.flushDrafts()
         XCTAssertFalse(FileManager.default.fileExists(atPath: archive.path))
@@ -264,6 +388,37 @@ final class AttachmentWorkspaceTests: XCTestCase {
         XCTAssertTrue(store.chats.isEmpty)
         XCTAssertTrue(store.attachments.isEmpty)
         XCTAssertFalse(FileManager.default.fileExists(atPath: archive.path))
+    }
+
+    func testEmptyTrashOnlyRemovesTrashedFilesAndClearAllIncludesTrash() async throws {
+        let sent = try await upload("回收站材料.pdf")
+        let first = try await send("核对附件")
+        try await complete(first)
+        let draft = try await upload("待核对.xlsx")
+        store.delete(store.currentID)
+
+        let retained = try await upload("普通对话.pdf")
+        let second = try await send("审阅")
+        try await complete(second)
+        let retainedDraft = try await upload("补充材料.txt")
+        let id = store.currentID
+        XCTAssertTrue(service.deleted.isEmpty)
+
+        store.emptyTrash()
+        try await waitFor { self.service.deleted.count == 2 }
+        XCTAssertEqual(Set(service.deleted), [sent.id, draft.id])
+        store = Workspace(history: history, vault: vault, client: service, files: service)
+        XCTAssertTrue(store.trashedChats.isEmpty)
+        XCTAssertEqual(store.currentID, id)
+        XCTAssertEqual(store.current?.turns.first?.files, [retained])
+        XCTAssertEqual(store.attachments.compactMap(\.file), [retainedDraft])
+
+        store.delete(id)
+        store.clearAll()
+        try await waitFor { self.service.deleted.count == 4 }
+        XCTAssertEqual(Set(service.deleted), [sent.id, draft.id, retained.id, retainedDraft.id])
+        XCTAssertTrue(try history.load().isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: archive.appending(path: "drafts.json").path))
     }
 
     func testFailedUploadCannotBeSilentlyOmittedFromPaidQuestion() async throws {

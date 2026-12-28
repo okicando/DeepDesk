@@ -64,8 +64,22 @@ final class DeepSeekClientTests: XCTestCase {
         }
         XCTAssertEqual(received, [
             .reasoning("分析"), .text(" 📈"),
-            .usage(.init(promptTokens: 8, completionTokens: 5, totalTokens: 13)), .finished("length")
+            .usage(.init(promptTokens: 8, completionTokens: 5, totalTokens: 13,
+                         promptCacheHitTokens: 6, promptCacheMissTokens: 2)), .finished("length")
         ])
+    }
+
+    func testUsageArchiveDistinguishesMissingCacheCountsFromZero() throws {
+        let old = Data(#"{"promptTokens":8,"completionTokens":5,"totalTokens":13}"#.utf8)
+        let legacy = try JSONDecoder().decode(DeepSeekUsage.self, from: old)
+        XCTAssertNil(legacy.promptCacheHitTokens)
+        XCTAssertNil(legacy.promptCacheMissTokens)
+
+        let usage = DeepSeekUsage(promptTokens: 8, completionTokens: 5, totalTokens: 13,
+                                  promptCacheHitTokens: 0, promptCacheMissTokens: 8,
+                                  serverToolUse: .init(toolSearch: 1))
+        let data = try JSONEncoder().encode(usage)
+        XCTAssertEqual(try JSONDecoder().decode(DeepSeekUsage.self, from: data), usage)
     }
 
     func testFailedWebStreamPreservesUsageButNeverExposesServerError() async {
@@ -82,7 +96,8 @@ final class DeepSeekClientTests: XCTestCase {
             XCTAssertFalse(error.localizedDescription.contains("sensitive"))
         }
         XCTAssertEqual(received, [
-            .usage(.init(promptTokens: 11, completionTokens: 1, totalTokens: 12, serverToolUse: .init(toolSearch: 1)))
+            .usage(.init(promptTokens: 11, completionTokens: 1, totalTokens: 12,
+                         promptCacheHitTokens: 0, promptCacheMissTokens: 11, serverToolUse: .init(toolSearch: 1)))
         ])
     }
 
@@ -168,12 +183,12 @@ private final class DeepSeekFixture: URLProtocol {
             data: {"choices":
             data: [{"delta":{"content":" 📈"}}]}
 
-            data: {"choices":[{"delta":{},"finish_reason":"length"}],"usage":{"prompt_tokens":8,"completion_tokens":5,"total_tokens":13}}
+            data: {"choices":[{"delta":{},"finish_reason":"length"}],"usage":{"prompt_tokens":8,"completion_tokens":5,"total_tokens":13,"prompt_cache_hit_tokens":6,"prompt_cache_miss_tokens":2}}
 
             data: [DONE]\r\r
             """
         case "Bearer web-error":
-            body = #"data: {"error":{"message":"sensitive"},"choices":[],"usage":{"prompt_tokens":11,"completion_tokens":1,"total_tokens":12,"server_tool_use":{"tool_search":1}}}"# + "\n\n"
+            body = #"data: {"error":{"message":"sensitive"},"choices":[],"usage":{"prompt_tokens":11,"completion_tokens":1,"total_tokens":12,"prompt_cache_hit_tokens":0,"prompt_cache_miss_tokens":11,"server_tool_use":{"tool_search":1}}}"# + "\n\n"
         case "Bearer unauthorized": status = 401
         case "Bearer unpaid": status = 402
         case "Bearer busy": status = 429

@@ -15,7 +15,8 @@ struct ComposerView: View {
     private var busy: Bool { store.activeID != nil }
     private var canSend: Bool {
         !adding && !busy && store.attachments.allSatisfy { $0.file != nil && $0.file?.expired() == false }
-            && (!store.attachments.isEmpty || !store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            && !store.editingFiles.contains { $0.expired() }
+            && (!store.editingFiles.isEmpty || !store.attachments.isEmpty || !store.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     var body: some View {
@@ -27,6 +28,13 @@ struct ComposerView: View {
             }
         }
         .animation(.easeInOut(duration: 0.18), value: adding)
+        .onChange(of: store.editingTurnID) { _, id in
+            adding = false
+            preview = nil
+            original = nil
+            redacted = nil
+            if id != nil { editing.wrappedValue = true }
+        }
         .onChange(of: editing.wrappedValue) { _, focused in
             if focused && adding { editing.wrappedValue = false }
         }
@@ -34,14 +42,33 @@ struct ComposerView: View {
 
     private var composer: some View {
         @Bindable var store = store
-        let characterCount = store.draft.count
+        let characterCount = store.inputText.count
         return VStack(spacing: 12) {
-            if !store.attachments.isEmpty { DraftFilesView() }
-            HStack(alignment: .top, spacing: 8) {
-                PromptField(text: $store.draft, editing: editing, send: send)
-                if !store.draft.isEmpty {
+            if store.editingTurnID != nil {
+                HStack {
+                    Text("修改输入").font(.subheadline.weight(.medium))
+                    Spacer()
                     Button {
-                        preview = DraftReview(title: "编辑草稿", text: store.draft)
+                        editing.wrappedValue = false
+                        store.cancelEdit()
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.title3).symbolRenderingMode(.hierarchical)
+                            .frame(width: 38, height: 38).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("取消修改").help("取消修改")
+                    .accessibilityIdentifier("cancelEdit")
+                }
+                .padding(.leading, 13).padding(.trailing, 3)
+                .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 13))
+                .padding(.horizontal, -6).padding(.top, -9)
+            }
+            if !store.editingFiles.isEmpty || !store.attachments.isEmpty { DraftFilesView() }
+            HStack(alignment: .top, spacing: 8) {
+                PromptField(text: $store.inputText, editing: editing, send: send)
+                if !store.inputText.isEmpty {
+                    Button {
+                        preview = DraftReview(title: store.editingTurnID == nil ? "编辑草稿" : "修改输入", text: store.inputText)
                     } label: {
                         Image(systemName: "arrow.up.left.and.arrow.down.right").frame(width: 23, height: 24)
                     }
@@ -57,21 +84,21 @@ struct ComposerView: View {
                     .padding(.horizontal, 5)
             }
             HStack(spacing: 5) {
-                ModeControls(model: $model, thinking: $thinking, web: $web)
+                ModeControls(supportsWeb: DeepSeekClient.supportsWeb(model), thinking: $thinking, web: $web)
                 Spacer(minLength: 0)
                 tool(adding ? "收起附件" : "添加附件", symbol: adding ? "xmark.circle" : "plus.circle") {
                     editing.wrappedValue = false
                     adding.toggle()
                 }.accessibilityIdentifier("attachmentToggle")
-                if let original, store.draft == redacted {
+                if let original, store.inputText == redacted {
                     tool("撤销脱敏", symbol: "arrow.uturn.backward") {
-                        store.draft = original
+                        store.inputText = original
                         self.original = nil
                         redacted = nil
                     }
                 } else {
                     tool("本机脱敏", symbol: "checkmark.shield") { reviewRedaction() }
-                        .disabled(store.draft.isEmpty)
+                        .disabled(store.inputText.isEmpty)
                 }
                 if store.activeID == store.currentID {
                     Button { store.stop() } label: {
@@ -101,17 +128,17 @@ struct ComposerView: View {
         .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous)
             .stroke(editing.wrappedValue ? Color.deskBlue.opacity(0.48) : Color.primary.opacity(0.13), lineWidth: 1))
         .shadow(color: .black.opacity(0.055), radius: 12, y: 4)
-        .onChange(of: store.draft) { _, value in
+        .onChange(of: store.inputText) { _, value in
             if redacted != value { original = nil; redacted = nil }
         }
         .sheet(item: $preview) { review in
             ReviewSheet(review: review) { value in
                 switch review.kind {
-                case .edit: store.draft = value
+                case .edit: store.inputText = value
                 case .redact:
-                    original = store.draft
+                    original = store.inputText
                     redacted = value
-                    store.draft = value
+                    store.inputText = value
                 }
             }
         }
@@ -137,7 +164,7 @@ struct ComposerView: View {
     }
 
     private func reviewRedaction() {
-        let result = Redaction(store.draft)
+        let result = Redaction(store.inputText)
         guard result.count > 0 else {
             store.errorMessage = "未匹配到常见敏感信息。请手动检查姓名、地址、机构及业务信息。"
             return

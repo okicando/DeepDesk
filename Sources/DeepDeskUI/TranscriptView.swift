@@ -2,14 +2,20 @@ import DeepDeskCore
 import SwiftUI
 
 struct TranscriptView: View {
+    @Environment(Workspace.self) private var store
     let chat: Conversation
     let pending: Bool
-    let retry: () -> Void
+    let editingMessage: Bool
+    let edit: (Turn) -> Void
+    let retry: (Turn) -> Void
     @State private var followsReply = true
     @State private var contentHeight: CGFloat = 0
+    @State private var switchedTurnIndex: Int?
 
     var body: some View {
-        GeometryReader { viewport in
+        let versions = chat.versions
+        let changesDisabled = editingMessage || pending || store.activeID != nil
+        return GeometryReader { viewport in
             let compact = viewport.size.width < 540
             ScrollViewReader { proxy in
                 ScrollView {
@@ -17,8 +23,11 @@ struct TranscriptView: View {
                         ForEach(chat.turns) { turn in
                             let last = turn.id == chat.turns.last?.id
                             ExchangeView(turn: turn, compact: compact, pending: pending && last,
-                                         retry: last && (!turn.question.isEmpty || !turn.files.isEmpty) ? retry : nil,
+                                         version: versions[turn.id], changesDisabled: changesDisabled,
+                                         edit: { edit(turn) }, retry: { retry(turn) },
+                                         selectVersion: { switchVersion(of: turn.id, to: $0) },
                                          onExpand: { followsReply = false })
+                                .id(turn.id)
                         }
                         Color.clear.frame(height: 1).id("end")
                     }
@@ -50,6 +59,15 @@ struct TranscriptView: View {
                 .coordinateSpace(name: chat.id)
                 .scrollDismissesKeyboard(.interactively)
                 .onChange(of: chat.turns.last?.id) {
+                    // Switching branches can replace the whole tail. Keep the selected
+                    // question in sight even when its older branch has many follow-ups.
+                    if let index = switchedTurnIndex {
+                        switchedTurnIndex = nil
+                        if chat.turns.indices.contains(index) {
+                            proxy.scrollTo(chat.turns[index].id, anchor: .top)
+                        }
+                        return
+                    }
                     followsReply = true
                     if contentHeight > viewport.size.height { proxy.scrollTo("end", anchor: .bottom) }
                 }
@@ -57,7 +75,7 @@ struct TranscriptView: View {
                     if followsReply && contentHeight > viewport.size.height { proxy.scrollTo("end", anchor: .bottom) }
                 }
                 .overlay(alignment: .bottom) {
-                    if !followsReply {
+                    if !followsReply && contentHeight > viewport.size.height {
                         Button {
                             followsReply = true
                             proxy.scrollTo("end", anchor: .bottom)
@@ -76,6 +94,13 @@ struct TranscriptView: View {
             }
         }
     }
+
+    private func switchVersion(of id: UUID, to version: Int) {
+        guard let index = chat.turns.firstIndex(where: { $0.id == id }),
+              store.switchVersion(of: id, to: version) else { return }
+        switchedTurnIndex = index
+        followsReply = false
+    }
 }
 
 private struct ExchangeView: View {
@@ -83,10 +108,16 @@ private struct ExchangeView: View {
     let turn: Turn
     let compact: Bool
     let pending: Bool
-    let retry: (() -> Void)?
+    let version: TurnVersion?
+    let changesDisabled: Bool
+    let edit: () -> Void
+    let retry: () -> Void
+    let selectVersion: (Int) -> Void
     let onExpand: () -> Void
     @State private var expandedQuestion = false
     @State private var showSources = false
+
+    private var hasPrompt: Bool { !turn.question.isEmpty || !turn.files.isEmpty }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -132,12 +163,12 @@ private struct ExchangeView: View {
                     Label(notice, systemImage: "info.circle")
                         .font(.callout).foregroundStyle(.secondary)
                         .textSelection(.enabled)
-                    if retry != nil && (!store.configured || notice.contains("密钥") || notice.contains("余额")) {
+                    if hasPrompt && (!store.configured || notice.contains("密钥") || notice.contains("余额")) {
                         Button("API Key 与余额") { store.showSettings = true }
                             .buttonStyle(.borderless)
                     }
                 }
-                if !turn.answer.isEmpty || retry != nil || turn.usage != nil {
+                if !turn.answer.isEmpty || hasPrompt || turn.usage != nil {
                     actions
                 }
             }
@@ -181,17 +212,24 @@ private struct ExchangeView: View {
                 .textSelection(.enabled)
                 .padding(.top, 4)
             }
-            if !turn.question.isEmpty {
+            if hasPrompt || (version?.count ?? 0) > 1 {
                 HStack(spacing: 6) {
-                    Button {
-                        if !store.draft.isEmpty { store.draft += "\n" }
-                        store.draft += turn.question
-                    } label: {
-                        Image(systemName: "square.and.pencil").frame(width: 30, height: 30)
+                    if hasPrompt {
+                        Button(action: edit) {
+                            Image(systemName: "square.and.pencil")
+                                .frame(width: 32, height: 32).contentShape(Rectangle())
+                        }
+                        .help("编辑提问")
+                        .accessibilityLabel("编辑提问")
+                        .accessibilityIdentifier("editMessage")
+                        .disabled(changesDisabled)
                     }
-                    .help("将提问追加到输入框")
-                    .accessibilityLabel("将提问追加到输入框")
-                    CopyTextButton(title: "复制提问", text: turn.question)
+                    if !turn.question.isEmpty {
+                        CopyTextButton(title: "复制提问", text: turn.question)
+                    }
+                    if let version, version.count > 1 {
+                        versionSelector(version)
+                    }
                 }
                 .font(.callout)
                 .buttonStyle(.plain)
@@ -202,12 +240,40 @@ private struct ExchangeView: View {
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
+    private func versionSelector(_ version: TurnVersion) -> some View {
+        let counter = "\(version.index + 1) / \(version.count)"
+        return HStack(spacing: 1) {
+            Button { selectVersion(version.index - 1) } label: {
+                Image(systemName: "chevron.left").frame(width: 32, height: 32).contentShape(Rectangle())
+            }
+            .help("上一版本")
+            .accessibilityLabel("上一版本")
+            .accessibilityIdentifier("previousVersion")
+            .disabled(version.index == 0)
+            Text(verbatim: counter)
+                .monospacedDigit()
+                .lineLimit(1)
+                .accessibilityLabel("当前版本")
+                .accessibilityValue(counter)
+                .accessibilityIdentifier("versionCounter")
+            Button { selectVersion(version.index + 1) } label: {
+                Image(systemName: "chevron.right").frame(width: 32, height: 32).contentShape(Rectangle())
+            }
+            .help("下一版本")
+            .accessibilityLabel("下一版本")
+            .accessibilityIdentifier("nextVersion")
+            .disabled(version.index + 1 >= version.count)
+        }
+        .font(.footnote)
+        .disabled(changesDisabled)
+    }
+
     private var actions: some View {
         HStack(spacing: 6) {
             if !turn.answer.isEmpty {
                 CopyTextButton(title: "复制回答", text: turn.answer)
             }
-            if let retry {
+            if hasPrompt {
                 Button(action: retry) {
                     Label("重新生成", systemImage: "arrow.clockwise")
                         .labelStyle(.iconOnly)
@@ -215,11 +281,13 @@ private struct ExchangeView: View {
                         .contentShape(Rectangle())
                 }
                 .help("重新生成")
-                .disabled(store.activeID != nil)
+                .accessibilityLabel("重新生成")
+                .accessibilityIdentifier("regenerateAnswer")
+                .disabled(changesDisabled)
             }
             Spacer(minLength: 0)
             if let usage = turn.usage {
-                UsageButton(usage: usage, time: turn.requestTime)
+                UsageButton(usage: usage, cost: turn.estimatedCost, time: turn.requestTime)
             }
         }
         .font(.callout)
@@ -253,58 +321,5 @@ enum WebActivity {
     static func sourcesLabel(_ references: [WebReference]) -> String {
         let cited = references.filter(\.isCited).count
         return "网页 \(references.count) · " + (cited > 0 ? "引用 \(cited)" : "未引用")
-    }
-}
-
-private struct UsageButton: View {
-    let usage: DeepSeekUsage
-    let time: RequestTime?
-    @State private var showingDetails = false
-
-    var body: some View {
-        let detail = "输入 \(usage.promptTokens.formatted()) · 输出 \(usage.completionTokens.formatted())"
-        Button { showingDetails = true } label: {
-            HStack(spacing: 4) {
-                Text("\(usage.totalTokens.formatted()) tokens")
-                Image(systemName: "chevron.down").imageScale(.small)
-            }
-            .font(.caption.monospacedDigit())
-            .frame(minHeight: 28)
-            .contentShape(Rectangle())
-        }
-        .help(detail)
-        .accessibilityLabel("Token 用量")
-        .accessibilityValue("共 \(usage.totalTokens.formatted())，\(detail)")
-        .popover(isPresented: $showingDetails) {
-            Grid(alignment: .trailing, horizontalSpacing: 16, verticalSpacing: 8) {
-                GridRow {
-                    Text("输入")
-                    Text(usage.promptTokens.formatted())
-                }
-                GridRow {
-                    Text("输出")
-                    Text(usage.completionTokens.formatted())
-                }
-                if let time {
-                    GridRow { Text("发送时间"); Text(time.localTimestamp) }
-                    GridRow { Text("设备时区"); Text(time.offset) }
-                }
-                if let web = usage.serverToolUse {
-                    if web.toolSearch > 0 {
-                        GridRow { Text("搜索"); Text("\(web.toolSearch) 次") }
-                    }
-                    if web.toolFetch > 0 {
-                        GridRow { Text("网页读取"); Text("\(web.toolFetch) 次") }
-                    }
-                    if web.toolImageSearch > 0 {
-                        GridRow { Text("图片搜索"); Text("\(web.toolImageSearch) 次") }
-                    }
-                }
-            }
-            .font(.callout.monospacedDigit())
-            .foregroundStyle(.primary)
-            .padding()
-            .presentationCompactAdaptation(.popover)
-        }
     }
 }

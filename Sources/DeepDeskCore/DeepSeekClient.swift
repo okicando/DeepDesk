@@ -44,12 +44,19 @@ public struct DeepSeekUsage: Codable, Equatable, Sendable {
     public let promptTokens: Int
     public let completionTokens: Int
     public let totalTokens: Int
+    // Older archives lack the cache split. Missing counts are distinct from zero.
+    public let promptCacheHitTokens: Int?
+    public let promptCacheMissTokens: Int?
     public let serverToolUse: WebToolUsage?
 
-    public init(promptTokens: Int, completionTokens: Int, totalTokens: Int, serverToolUse: WebToolUsage? = nil) {
+    public init(promptTokens: Int, completionTokens: Int, totalTokens: Int,
+                promptCacheHitTokens: Int? = nil, promptCacheMissTokens: Int? = nil,
+                serverToolUse: WebToolUsage? = nil) {
         self.promptTokens = promptTokens
         self.completionTokens = completionTokens
         self.totalTokens = totalTokens
+        self.promptCacheHitTokens = promptCacheHitTokens
+        self.promptCacheMissTokens = promptCacheMissTokens
         self.serverToolUse = serverToolUse
     }
 }

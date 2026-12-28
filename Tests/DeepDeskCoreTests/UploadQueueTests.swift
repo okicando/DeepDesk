@@ -166,7 +166,7 @@ final class UploadQueueTests: XCTestCase {
         XCTAssertEqual(store.attachments.compactMap { $0.file?.id }, ["file-queued"])
     }
 
-    func testDeleteRemovesSentAndDraftFilesAndCancelsOutstandingTransfers() async throws {
+    func testTrashCancelsUnfinishedUploadAndKeepsCompletedFilesUntilPermanentDeletion() async throws {
         attach("sent.pdf")
         try await waitFor { self.files.calls.count == 1 }
         try files.finish("sent.pdf")
@@ -174,6 +174,7 @@ final class UploadQueueTests: XCTestCase {
         store.send(model: model, thinking: false)
         try await waitFor { self.chat.requests.count == 1 && self.store.activeID == nil }
         let id = store.currentID
+        store.draft = "还需要核对"
         attach("ready.pdf", "pending.pdf")
         try await waitFor { self.files.calls.count == 3 }
         try files.finish("ready.pdf")
@@ -181,11 +182,32 @@ final class UploadQueueTests: XCTestCase {
         store.select()
         store.delete(id)
         try files.finish("pending.pdf")
+        try await waitFor { !self.files.deleted.isEmpty }
+        XCTAssertEqual(files.deleted, ["file-pending"])
+        XCTAssertEqual(files.cancelled, ["pending.pdf"])
+
+        store = reopen()
+        XCTAssertFalse(store.hasDraft)
+        XCTAssertTrue(store.chats.isEmpty)
+        XCTAssertEqual(store.trashedChats.map(\.id), [id])
+        store.restore(id)
+        store.select(id)
+        XCTAssertEqual(store.current?.turns.first?.files.map(\.id), ["file-sent"])
+        XCTAssertEqual(store.draft, "还需要核对")
+        XCTAssertEqual(store.attachments.count, 1)
+        XCTAssertEqual(store.attachments.first?.file?.id, "file-ready")
+        XCTAssertEqual(files.calls.count, 3)
+
+        store.delete(id)
+        store = reopen()
+        store.deletePermanently(id)
         try await waitFor { self.files.deleted.count == 3 }
         XCTAssertEqual(Set(files.deleted), ["file-sent", "file-ready", "file-pending"])
-        XCTAssertEqual(files.cancelled, ["pending.pdf"])
-        XCTAssertFalse(reopen().hasDraft)
-        XCTAssertTrue(reopen().chats.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appending(path: "drafts.json").path))
+        let reopened = reopen()
+        XCTAssertFalse(reopened.hasDraft)
+        XCTAssertTrue(reopened.chats.isEmpty)
+        XCTAssertTrue(reopened.trashedChats.isEmpty)
     }
 }
 

@@ -8,6 +8,12 @@ public struct Turn: Identifiable, Codable, Equatable, Sendable {
     public internal(set) var answer = ""
     public internal(set) var reasoning = ""
     public internal(set) var usage: DeepSeekUsage?
+    // Keep a rate snapshot per answer, including each regenerated version.
+    private let tokenRates: TokenRates?
+    public var estimatedCost: TokenCost? {
+        guard let usage, let rates = tokenRates ?? TokenRates(model: model, sentAt: requestTime?.date) else { return nil }
+        return TokenCost(usage: usage, rates: rates)
+    }
     // Keep new fields optional on disk so existing conversation archives remain readable.
     private var storedFiles: [ChatFile]?
     public internal(set) var files: [ChatFile] {
@@ -36,6 +42,7 @@ public struct Turn: Identifiable, Codable, Equatable, Sendable {
          files: [ChatFile] = []) {
         storedFiles = files.isEmpty ? nil : files
         self.requestTime = requestTime
+        tokenRates = TokenRates(model: model, sentAt: requestTime?.date)
         self.id = UUID()
         self.question = question
         self.model = model
@@ -58,11 +65,21 @@ public struct Conversation: Identifiable, Codable, Equatable, Sendable {
     public let id: UUID
     public internal(set) var title: String
     var customTitle: Bool?
-    var referenceFiles: [ChatFile] {
-        turns.filter { $0.notice == nil && !$0.answer.isEmpty }.flatMap(\.files)
+    private var pinned: Bool?
+    public internal(set) var isPinned: Bool {
+        get { pinned == true }
+        set { pinned = newValue ? true : nil }
+    }
+    var referenceFiles: [ChatFile] { referenceFiles(before: nil) }
+    func referenceFiles(before turnID: UUID?) -> [ChatFile] {
+        turns.prefix(while: { $0.id != turnID }).lazy
+            .filter { $0.notice == nil && !$0.answer.isEmpty }.flatMap(\.files)
     }
     public internal(set) var updatedAt = Date()
+    // Old archives have no deletion marker. Keep updatedAt for the original history group.
+    public internal(set) var deletedAt: Date?
     public internal(set) var turns: [Turn] = []
+    private var versionGroups: [TurnVersionGroup]?
 
     init(id: UUID, question: String) {
         self.id = id
@@ -124,16 +141,126 @@ public struct Conversation: Identifiable, Codable, Equatable, Sendable {
         return result
     }
 
-    // Port of chat-demo's sessionGroups.ts, using calendar days across DST changes.
+    // Count local calendar days, including 23- and 25-hour days at DST changes.
     public func groupLabel(now: Date = Date(), calendar: Calendar = .current) -> String {
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: updatedAt),
                                            to: calendar.startOfDay(for: now)).day ?? 0
         switch days {
         case ...0: return "今天"
-        case 1: return "昨天"
-        case 2..<7: return "近 7 天"
-        case 7..<30: return "近 30 天"
-        default: return "\(calendar.component(.year, from: updatedAt)) 年 \(calendar.component(.month, from: updatedAt)) 月"
+        case 1...7: return "7天内"
+        case 8...30: return "30天内"
+        default:
+            let month = "\(calendar.component(.month, from: updatedAt))月"
+            if calendar.isDate(updatedAt, equalTo: now, toGranularity: .year) { return month }
+            return "\(calendar.component(.year, from: updatedAt))年\(month)"
         }
+    }
+}
+
+public struct TurnVersion: Equatable, Sendable {
+    public let index: Int
+    public let count: Int
+}
+
+// The active suffix lives in its enclosing path. Each other suffix is stored once,
+// in creation order. A nil parent represents versions of the first turn.
+private struct TurnVersionGroup: Codable, Equatable, Sendable {
+    let parentID: UUID?
+    var selected = 0
+    var inactive: [[Turn]] = []
+}
+
+extension Conversation {
+    public var versions: [UUID: TurnVersion] {
+        guard let versionGroups else { return [:] }
+        var children: [UUID?: UUID] = [:]
+        var parentID: UUID?
+        for turn in turns {
+            children[parentID] = turn.id
+            parentID = turn.id
+        }
+        var result: [UUID: TurnVersion] = [:]
+        for group in versionGroups where !group.inactive.isEmpty {
+            guard let id = children[group.parentID], (0...group.inactive.count).contains(group.selected) else { continue }
+            result[id] = TurnVersion(index: group.selected, count: group.inactive.count + 1)
+        }
+        return result
+    }
+
+    /// Prepare a local copy for a new request. Build context from the retained
+    /// prefix, then append the fresh turn before saving the conversation.
+    mutating func startVersion(of turnID: UUID) -> Bool {
+        changeVersion(of: turnID, to: nil)
+    }
+
+    mutating func switchVersion(of turnID: UUID, to index: Int) -> Bool {
+        changeVersion(of: turnID, to: index)
+    }
+
+    private mutating func changeVersion(of turnID: UUID, to target: Int?) -> Bool {
+        guard let offset = turns.firstIndex(where: { $0.id == turnID }) else { return false }
+        let parentID = offset == 0 ? nil : turns[offset - 1].id
+        var groups = versionGroups ?? []
+        let existing = groups.firstIndex { $0.parentID == parentID }
+        var group = existing.map { groups[$0] } ?? TurnVersionGroup(parentID: parentID)
+        let indices = 0...group.inactive.count
+        guard indices.contains(group.selected) else { return false }
+        if let target, !indices.contains(target) || target == group.selected { return false }
+
+        // Temporarily restore absolute ordering so switching and appending
+        // preserve the original version numbers even from a non-latest branch.
+        group.inactive.insert(Array(turns[offset...]), at: group.selected)
+        if let target {
+            let path = group.inactive.remove(at: target)
+            guard !path.isEmpty else { return false }
+            turns.replaceSubrange(offset..., with: path)
+            group.selected = target
+        } else {
+            turns.removeSubrange(offset...)
+            group.selected = group.inactive.count
+        }
+        if let existing { groups[existing] = group }
+        else { groups.append(group) }
+        versionGroups = groups
+        return true
+    }
+
+    // Each alternative adds one turn without consuming a normal draft. Only
+    // ordinary sends advance this marker, even across switches and restarts.
+    var draftGeneration: Int {
+        savedTurnCount - (versionGroups ?? []).reduce(0) { $0 + $1.inactive.count }
+    }
+
+    var savedTurnCount: Int {
+        var count = turns.count
+        for group in versionGroups ?? [] {
+            for path in group.inactive { count += path.count }
+        }
+        return count
+    }
+
+    var allFiles: [ChatFile] {
+        var files = turns.flatMap(\.files)
+        for group in versionGroups ?? [] {
+            for path in group.inactive { files += path.flatMap(\.files) }
+        }
+        var seen = Set<String>()
+        return files.filter { seen.insert($0.id).inserted }
+    }
+
+    mutating func removeFileFromAllVersions(_ id: String) {
+        func remove(from path: inout [Turn]) {
+            for index in path.indices where path[index].files.contains(where: { $0.id == id }) {
+                path[index].files.removeAll { $0.id == id }
+            }
+        }
+        remove(from: &turns)
+        guard var groups = versionGroups else { return }
+        for i in groups.indices {
+            for j in groups[i].inactive.indices {
+                remove(from: &groups[i].inactive[j])
+            }
+        }
+        versionGroups = groups
     }
 }

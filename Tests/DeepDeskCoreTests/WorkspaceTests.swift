@@ -48,6 +48,21 @@ final class WorkspaceTests: XCTestCase {
         try await waitFor { self.workspace.activeID == nil }
     }
 
+    private func regenerate(_ id: UUID, question: String? = nil) async throws -> OfflineChat.Request {
+        let index = service.requests.count
+        XCTAssertTrue(workspace.regenerate(id, question: question, model: model, thinking: false, web: .smart))
+        try await waitFor { self.service.requests.count > index }
+        return service.requests[index]
+    }
+
+    private func createChat(_ question: String, draft: String) async throws -> UUID {
+        workspace.select()
+        let request = try await send(question)
+        try await complete(request, answer: "已核对")
+        workspace.draft = draft
+        return workspace.currentID
+    }
+
     private func shanghaiTime(_ utc: String) throws -> RequestTime {
         let date = try XCTUnwrap(ISO8601DateFormatter().date(from: utc))
         return RequestTime(date: date, timeZone: try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai")))
@@ -111,6 +126,114 @@ final class WorkspaceTests: XCTestCase {
         let turns = try XCTUnwrap(history.load().first?.turns)
         XCTAssertEqual(turns.map(\.answer), ["新答案"])
         XCTAssertEqual(turns.first?.requestTime?.date, after.date)
+        let retryID = try XCTUnwrap(turns.first?.id)
+        XCTAssertEqual(workspace.current?.versions[retryID]?.count, 2)
+        XCTAssertTrue(workspace.switchVersion(of: retryID, to: 0))
+        XCTAssertEqual(workspace.current?.turns.first?.answer, "旧答案")
+        XCTAssertEqual(workspace.current?.turns.first?.requestTime?.date, before.date)
+        XCTAssertEqual(service.requests.count, 2)
+    }
+
+    func testEditingEarlierQuestionKeepsIndependentFollowUpsAndRestoresTheSelectedPath() async throws {
+        let id = try await createChat("共同前提", draft: "")
+        let second = try await send("原始问题")
+        try await complete(second, answer: "原始解答")
+        let parent = try XCTUnwrap(workspace.current?.turns.last?.id)
+        let oldFollowUp = try await send("旧追问")
+        try await complete(oldFollowUp, answer: "旧追答")
+        let original = try XCTUnwrap(workspace.current?.turns)
+        workspace.draft = "待补充材料"
+        workspace.flushDrafts()
+
+        let edit = try await regenerate(parent, question: "编辑后的问题")
+        XCTAssertEqual(edit.messages.filter { $0.role == .user || $0.role == .assistant }.map(\.content),
+                       ["共同前提", "已核对", "编辑后的问题"])
+        XCTAssertEqual(edit.web, .smart)
+        XCTAssertFalse(edit.thinking)
+        try await complete(edit, answer: "新解答")
+        let edited = try XCTUnwrap(workspace.current?.turns.last?.id)
+        XCTAssertEqual(workspace.current?.versions[edited]?.index, 1)
+        XCTAssertEqual(workspace.current?.versions[edited]?.count, 2)
+        let markdown = try XCTUnwrap(workspace.current?.markdown)
+        XCTAssertTrue(markdown.contains("新解答"))
+        XCTAssertFalse(markdown.contains("原始解答"))
+        XCTAssertFalse(markdown.contains("旧追问"))
+        workspace.flushDrafts()
+        workspace = Workspace(history: history, vault: vault, client: service)
+        XCTAssertEqual(workspace.currentID, id)
+        XCTAssertEqual(workspace.draft, "待补充材料")
+        XCTAssertEqual(workspace.current?.turns.map(\.question), ["共同前提", "编辑后的问题"])
+
+        let newFollowUp = try await send("新追问")
+        XCTAssertEqual(newFollowUp.messages.filter { $0.role == .assistant }.map(\.content), ["已核对", "新解答"])
+        try await complete(newFollowUp, answer: "新追答")
+        let revised = try XCTUnwrap(workspace.current?.turns)
+        XCTAssertTrue(workspace.switchVersion(of: edited, to: 0))
+        workspace = Workspace(history: history, vault: vault, client: service)
+        workspace.select(id)
+        XCTAssertEqual(workspace.current?.versions[parent]?.index, 0)
+        XCTAssertEqual(workspace.current?.turns, original)
+        XCTAssertFalse(try XCTUnwrap(workspace.current?.markdown).contains("新追答"))
+
+        let continuation = try await send("沿原方案继续")
+        XCTAssertEqual(continuation.messages.filter { $0.role == .assistant }.map(\.content),
+                       ["已核对", "原始解答", "旧追答"])
+        try await complete(continuation, answer: "续答")
+        XCTAssertTrue(workspace.switchVersion(of: parent, to: 1))
+        XCTAssertEqual(workspace.current?.turns, revised)
+        XCTAssertTrue(workspace.switchVersion(of: edited, to: 0))
+        XCTAssertEqual(workspace.current?.turns.last?.answer, "续答")
+        XCTAssertEqual(service.requests.count, 6)
+    }
+
+    func testRegenerationPreflightFailurePreservesOriginalAndDraft() async throws {
+        _ = try await createChat("保留这份回答", draft: "未发送")
+        let original = try XCTUnwrap(workspace.current)
+        let id = try XCTUnwrap(original.turns.first?.id)
+        XCTAssertFalse(workspace.regenerate(UUID(), model: model, thinking: false))
+        XCTAssertFalse(workspace.regenerate(id, question: "  ", files: [], model: model, thinking: false))
+        XCTAssertFalse(workspace.switchVersion(of: id, to: 1))
+        let key = try XCTUnwrap(vault.key)
+        XCTAssertFalse(workspace.regenerate(id, question: key, model: model, thinking: false))
+        vault.key = nil
+        XCTAssertFalse(workspace.regenerate(id, question: "重新分析", model: model, thinking: false))
+        XCTAssertTrue(workspace.showSettings)
+        XCTAssertTrue(workspace.editMessage(id))
+        workspace.inputText = "未完成的修订"
+        workspace.send(model: model, thinking: false)
+        XCTAssertEqual(workspace.editingTurnID, id)
+        XCTAssertEqual(workspace.inputText, "未完成的修订")
+        workspace.flushDrafts()
+        let restored = Workspace(history: history, vault: vault, client: service)
+        XCTAssertEqual(restored.inputText, "未发送")
+        XCTAssertNil(restored.editingTurnID)
+        workspace.cancelEdit()
+        XCTAssertNil(workspace.activeID)
+        XCTAssertEqual(workspace.current, original)
+        XCTAssertEqual(workspace.draft, "未发送")
+        XCTAssertEqual(try history.load(), [original])
+        XCTAssertEqual(service.requests.count, 1)
+    }
+
+    func testInterruptedRegenerationDoesNotDestroyTheOriginalContinuation() async throws {
+        let chatID = try await createChat("第一份问题", draft: "")
+        let firstID = try XCTUnwrap(workspace.current?.turns.first?.id)
+        let followUp = try await send("补充问题")
+        try await complete(followUp, answer: "补充说明")
+        let original = try XCTUnwrap(workspace.current?.turns)
+        let retry = try await regenerate(firstID)
+        XCTAssertEqual(retry.messages.filter { $0.role == .user }.map(\.content), ["第一份问题"])
+        XCTAssertFalse(retry.messages.contains { $0.role == .assistant })
+        let retryID = try XCTUnwrap(workspace.current?.turns.last?.id)
+        XCTAssertFalse(workspace.switchVersion(of: retryID, to: 0))
+        retry.sink.finish(throwing: DeepSeekError.network)
+        try await waitFor { self.workspace.activeID == nil }
+        workspace = Workspace(history: history, vault: vault, client: service)
+        workspace.select(chatID)
+        XCTAssertNotNil(workspace.current?.turns.last?.notice)
+        XCTAssertTrue(workspace.switchVersion(of: retryID, to: 0))
+        XCTAssertEqual(workspace.current?.turns, original)
+        XCTAssertEqual(service.requests.count, 3)
     }
 
     func testSwitchingToProUsesTheDeviceClockWithoutFlashReminders() async throws {
@@ -468,6 +591,13 @@ final class WorkspaceTests: XCTestCase {
         try await complete(first, answer: "临时回答")
         XCTAssertEqual(workspace.current?.turns.first?.answer, "临时回答")
         XCTAssertEqual(workspace.current?.turns.first?.requestTime?.date, now.date)
+        let firstID = try XCTUnwrap(workspace.current?.turns.first?.id)
+        let edit = try await regenerate(firstID, question: "临时改写")
+        try await complete(edit, answer: "临时新答")
+        let editedID = try XCTUnwrap(workspace.current?.turns.first?.id)
+        XCTAssertTrue(workspace.switchVersion(of: editedID, to: 0))
+        XCTAssertEqual(workspace.current?.turns.first?.answer, "临时回答")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
         let next = try await send("临时追问")
         XCTAssertEqual(Array(next.messages.dropFirst()), [
             .init(role: .latestReminder, content: now.reminder), .init(role: .user, content: "现在的北京时间"),
@@ -551,7 +681,195 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(workspace.current?.markdown).contains("第二份材料"))
     }
 
-    func testRenameDeleteAndClearPreserveKey() async throws {
+    func testBatchPinsSurviveTrashAndRestartWithoutChangingHistoryOrderOrDates() async throws {
+        let first = try await createChat("合同", draft: "合同草稿")
+        let second = try await createChat("报表", draft: "报表草稿")
+        let other = try await createChat("会议", draft: "会议草稿")
+        workspace.flushDrafts()
+        let original = workspace.chats
+        XCTAssertFalse(original.contains(where: \.isPinned))
+        XCTAssertFalse(workspace.setPinned(true, for: []))
+        XCTAssertFalse(workspace.setPinned(true, for: [UUID()]))
+        XCTAssertTrue(workspace.setPinned(true, for: [first, second, UUID()]))
+        workspace = Workspace(history: history, vault: vault, client: service)
+        XCTAssertEqual(workspace.chats.map(\.id), [other, second, first])
+        XCTAssertEqual(workspace.chats.map(\.isPinned), [false, true, true])
+        XCTAssertEqual(workspace.chats.map(\.updatedAt), original.map(\.updatedAt))
+
+        XCTAssertTrue(workspace.moveToTrash([first, second, UUID()]))
+        XCTAssertFalse(workspace.moveToTrash([]))
+        XCTAssertFalse(workspace.moveToTrash([second, UUID()]))
+        XCTAssertFalse(workspace.setPinned(false, for: [first]))
+        workspace = Workspace(history: history, vault: vault, client: service)
+        XCTAssertEqual(workspace.currentID, other)
+        XCTAssertEqual(workspace.draft, "会议草稿")
+        XCTAssertEqual(workspace.trashedChats.map(\.id), [second, first])
+        workspace.restore(first)
+        workspace.restore(second)
+        XCTAssertEqual(workspace.chats.map(\.isPinned), [false, true, true])
+        workspace.select(first)
+        XCTAssertEqual(workspace.draft, "合同草稿")
+        XCTAssertTrue(workspace.setPinned(false, for: [first, second]))
+        let saved = try history.load()
+        XCTAssertFalse(saved.contains(where: \.isPinned))
+        XCTAssertEqual(saved.map(\.updatedAt), original.map(\.updatedAt))
+        XCTAssertEqual(saved.map(\.turns), original.map(\.turns))
+    }
+
+    func testBatchTrashStopsOnlyASelectedStreamAndPreservesTheDisplayedChat() async throws {
+        let first = try await createChat("第一份", draft: "")
+        let second = try await createChat("第二份", draft: "")
+        let keep = try await createChat("保留", draft: "保留草稿")
+        workspace.select()
+        let request = try await send("正在生成")
+        let streaming = workspace.currentID
+        XCTAssertTrue(workspace.moveToTrash([first, second]))
+        XCTAssertEqual(workspace.activeID, streaming)
+        workspace.restore(first)
+        let archive = directory.appending(path: "conversations.json")
+        let original = try Data(contentsOf: archive)
+        try Data("invalid".utf8).write(to: archive)
+        XCTAssertFalse(workspace.moveToTrash([first, streaming]))
+        XCTAssertEqual(workspace.activeID, streaming)
+        try original.write(to: archive)
+        request.sink.yield(.text("部分回复"))
+        try await waitFor { self.workspace.current?.turns.last?.answer == "部分回复" }
+
+        workspace.select(keep)
+        XCTAssertTrue(workspace.moveToTrash([first, streaming]))
+        try await waitFor { self.service.cancellations == 1 }
+        request.sink.yield(.text("迟到的增量"))
+        XCTAssertNil(workspace.activeID)
+        XCTAssertEqual(workspace.currentID, keep)
+        XCTAssertEqual(workspace.draft, "保留草稿")
+        let reopened = Workspace(history: history, vault: vault, client: service)
+        XCTAssertEqual(reopened.chats.map(\.id), [keep])
+        XCTAssertEqual(reopened.trashedChats.map(\.id), [streaming, first, second])
+        XCTAssertEqual(reopened.trashedChats.first?.turns.last?.answer, "部分回复")
+        XCTAssertEqual(reopened.trashedChats.first?.turns.last?.notice, "已停止生成。")
+    }
+
+    func testTrashSurvivesNormalWritesAndRestoresOriginalChatAndDraftInPlace() async throws {
+        let id = try await createChat("合同", draft: "继续核对交付条款")
+        workspace.rename(id, to: "合同甲")
+        let original = try XCTUnwrap(workspace.current)
+        workspace.delete(id)
+        XCTAssertTrue(workspace.chats.isEmpty)
+        XCTAssertNotNil(workspace.trashedChats.first?.deletedAt)
+        XCTAssertNil(workspace.current)
+        XCTAssertTrue(workspace.draft.isEmpty)
+
+        let other = try await createChat("财报", draft: "补充现金流")
+        workspace.rename(other, to: "财报乙")
+        workspace.flushDrafts()
+        workspace = Workspace(history: history, vault: vault, client: service)
+        XCTAssertEqual(workspace.chats.map(\.id), [other])
+        XCTAssertEqual(workspace.trashedChats.map(\.id), [id])
+        workspace.select(id)
+        XCTAssertEqual(workspace.currentID, other)
+        workspace.restore(id)
+        XCTAssertTrue(workspace.trashedChats.isEmpty)
+        XCTAssertEqual(workspace.chats.map(\.id), [other, id])
+        XCTAssertEqual(workspace.currentID, other)
+        XCTAssertEqual(workspace.draft, "补充现金流")
+
+        let reopened = Workspace(history: history, vault: vault, client: service)
+        XCTAssertTrue(reopened.trashedChats.isEmpty)
+        reopened.select(id)
+        XCTAssertEqual(reopened.current, original)
+        XCTAssertEqual(reopened.draft, "继续核对交付条款")
+        XCTAssertEqual(service.requests.count, 2)
+    }
+
+    func testStaleDraftSelectionCannotReopenTrashedHistory() async throws {
+        let id = try await createChat("合同", draft: "保留的草稿")
+        workspace.flushDrafts()
+        let file = directory.appending(path: "drafts.json")
+        let selected = try Data(contentsOf: file)
+        workspace.delete(id)
+        // Simulate quitting between the history write and the draft selection update.
+        try selected.write(to: file)
+        let reopened = Workspace(history: history, vault: vault, client: service)
+        XCTAssertNotEqual(reopened.currentID, id)
+        XCTAssertTrue(reopened.draft.isEmpty)
+        reopened.restore(id)
+        reopened.select(id)
+        XCTAssertEqual(reopened.draft, "保留的草稿")
+    }
+
+    func testPermanentDeletionAndEmptyTrashOnlyPurgeTrashedChatsAndTheirDrafts() async throws {
+        let first = try await createChat("甲", draft: "first-draft")
+        let second = try await createChat("乙", draft: "second-draft")
+        let active = try await createChat("丙", draft: "keep-draft")
+        workspace.delete(first)
+        workspace.delete(second)
+        workspace.deletePermanently(active)
+        workspace.deletePermanently(first)
+        let file = directory.appending(path: "drafts.json")
+        let partial = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertFalse(partial.contains("first-draft"))
+        XCTAssertTrue(partial.contains("second-draft"))
+        workspace = Workspace(history: history, vault: vault, client: service)
+        XCTAssertEqual(workspace.trashedChats.map(\.id), [second])
+        XCTAssertEqual(workspace.currentID, active)
+        workspace.emptyTrash()
+        XCTAssertTrue(workspace.trashedChats.isEmpty)
+        XCTAssertEqual(try history.load().map(\.id), [active])
+        XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains("second-draft"))
+        let reopened = Workspace(history: history, vault: vault, client: service)
+        XCTAssertEqual(reopened.currentID, active)
+        XCTAssertEqual(reopened.draft, "keep-draft")
+        XCTAssertTrue(reopened.trashedChats.isEmpty)
+    }
+
+    func testTrashOperationsKeepStateWhenTheArchiveCannotBeReplaced() async throws {
+        let trashed = try await createChat("合同", draft: "合同草稿")
+        workspace.delete(trashed)
+        let other = try await createChat("会议", draft: "会议草稿")
+        let active = try await createChat("财报", draft: "财报草稿")
+        workspace.flushDrafts()
+        let archive = directory.appending(path: "conversations.json")
+        let drafts = directory.appending(path: "drafts.json")
+        let savedDrafts = try Data(contentsOf: drafts)
+        let damaged = Data("invalid".utf8)
+        try damaged.write(to: archive)
+
+        workspace.restore(trashed)
+        workspace.deletePermanently(trashed)
+        workspace.emptyTrash()
+        XCTAssertFalse(workspace.setPinned(true, for: [active, other]))
+        XCTAssertFalse(workspace.chats.contains(where: \.isPinned))
+        XCTAssertFalse(workspace.moveToTrash([active, other]))
+        workspace.delete(active)
+        XCTAssertNotNil(workspace.errorMessage)
+        XCTAssertEqual(workspace.currentID, active)
+        XCTAssertEqual(workspace.draft, "财报草稿")
+        XCTAssertEqual(workspace.chats.map(\.id), [active, other])
+        XCTAssertEqual(workspace.trashedChats.map(\.id), [trashed])
+        XCTAssertEqual(try Data(contentsOf: archive), damaged)
+        XCTAssertEqual(try Data(contentsOf: drafts), savedDrafts)
+    }
+
+    func testUnreadableDraftsBlockPurgingButNotExplicitClearAll() async throws {
+        let id = try await createChat("合同", draft: "保留草稿")
+        workspace.delete(id)
+        let file = directory.appending(path: "drafts.json")
+        let damaged = Data("invalid".utf8)
+        try damaged.write(to: file)
+        workspace.deletePermanently(id)
+        XCTAssertNotNil(workspace.errorMessage)
+        XCTAssertEqual(workspace.trashedChats.map(\.id), [id])
+
+        let reopened = Workspace(history: history, vault: vault, client: service)
+        reopened.emptyTrash()
+        XCTAssertEqual(try history.load().map(\.id), [id])
+        XCTAssertEqual(try Data(contentsOf: file), damaged)
+        reopened.clearAll()
+        XCTAssertTrue(try history.load().isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    func testTrashingStopsGenerationAndClearAllIncludesTrashButPreservesKey() async throws {
         let first = try await send("合同")
         try await complete(first, answer: "批注")
         let id = workspace.currentID
@@ -560,23 +878,31 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(try history.load().first?.title, "合同甲")
         workspace.draft = "kept-draft"
         workspace.select()
-        _ = try await send("还在分析")
+        let pending = try await send("还在分析")
+        let trashed = workspace.currentID
+        pending.sink.yield(.text("部分回复"))
+        try await waitFor { self.workspace.current?.turns.last?.answer == "部分回复" }
         workspace.draft = "deleted-draft"
         workspace.flushDrafts()
-        workspace.delete(workspace.currentID)
+        workspace.delete(trashed)
         try await waitFor { self.service.cancellations == 1 }
-        XCTAssertEqual(try history.load().map(\.id), [id])
+        XCTAssertEqual(workspace.chats.map(\.id), [id])
+        XCTAssertNil(workspace.activeID)
         XCTAssertNil(workspace.current)
         workspace.flushDrafts()
         let file = directory.appending(path: "drafts.json")
-        XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains("deleted-draft"))
         let reopened = Workspace(history: history, vault: vault, client: service)
+        XCTAssertNotEqual(reopened.currentID, trashed)
+        XCTAssertEqual(reopened.trashedChats.map(\.id), [trashed])
+        XCTAssertEqual(reopened.trashedChats.first?.turns.last?.answer, "部分回复")
+        XCTAssertEqual(reopened.trashedChats.first?.turns.last?.notice, "已停止生成。")
         reopened.select(id)
         XCTAssertEqual(reopened.draft, "kept-draft")
         workspace.draft = "new-draft"
         workspace.flushDrafts()
         workspace.clearAll()
         workspace.flushDrafts()
+        XCTAssertTrue(workspace.trashedChats.isEmpty)
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
         XCTAssertTrue(Workspace(history: history, vault: vault, client: service).draft.isEmpty)
         XCTAssertTrue(try history.load().isEmpty)
@@ -617,10 +943,22 @@ final class WorkspaceTests: XCTestCase {
         calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
         let today = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: 9)))
         var chat = Conversation(id: UUID(), question: "历史")
-        for (offset, label) in [(0, "今天"), (1, "昨天"), (2, "近 7 天"), (7, "近 30 天"), (30, "2026 年 2 月")] {
+        for (offset, label) in [(0, "今天"), (1, "7天内"), (7, "7天内"),
+                                (8, "30天内"), (30, "30天内"), (31, "2月")] {
             chat.updatedAt = try XCTUnwrap(calendar.date(byAdding: .day, value: -offset, to: today))
-            XCTAssertEqual(chat.groupLabel(now: today, calendar: calendar), label)
+            XCTAssertEqual(chat.groupLabel(now: today, calendar: calendar), label, "\(offset) days ago")
         }
+    }
+
+    func testHistoryGroupsPrioritizeRecentDaysAcrossNewYear() async throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 1, day: 1)))
+        var chat = Conversation(id: UUID(), question: "历史")
+        chat.updatedAt = now.addingTimeInterval(-1)
+        XCTAssertEqual(chat.groupLabel(now: now, calendar: calendar), "7天内")
+        chat.updatedAt = try XCTUnwrap(calendar.date(from: DateComponents(year: 2025, month: 11, day: 30)))
+        XCTAssertEqual(chat.groupLabel(now: now, calendar: calendar), "2025年11月")
     }
 }
 

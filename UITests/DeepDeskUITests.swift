@@ -3,6 +3,71 @@ import XCTest
 /// Run on a fresh iOS simulator. No secrets, paid requests or data cleanup required.
 final class DeepDeskUITests: XCTestCase {
     @MainActor
+    func testCompactHistorySwipesAndToolbar() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        let newChat = app.buttons["newChat"]
+        XCTAssertTrue(newChat.waitForExistence(timeout: 10))
+        try XCTSkipIf(app.frame.width >= 600, "宽屏使用常驻历史侧栏")
+        XCTAssertTrue(newChat.isHittable)
+        XCTAssertGreaterThan(newChat.frame.midX, app.frame.midX)
+
+        let search = app.textFields["historySearch"]
+        app.swipeUp()
+        XCTAssertFalse(search.exists)
+        app.swipeLeft()
+        XCTAssertFalse(search.exists)
+        app.swipeRight()
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        let drawer = app.descendants(matching: .any)["historyDrawer"]
+        XCTAssertTrue(drawer.textFields["historySearch"].exists)
+        XCTAssertLessThan(search.frame.midX, app.frame.midX)
+        XCTAssertFalse(drawer.buttons["新对话"].exists)
+        // UIKit can keep the covered navigation bar in the accessibility tree.
+        XCTAssertFalse(newChat.exists && newChat.isHittable)
+        XCTAssertTrue(app.buttons["temporaryChat"].isHittable)
+        let multiSelect = app.buttons["historySelect"]
+        XCTAssertTrue(multiSelect.exists)
+        XCTAssertGreaterThan(multiSelect.frame.midX, search.frame.midX)
+        let outside = app.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.45))
+        outside.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.28, dy: 0.45)))
+        XCTAssertTrue(search.waitForNonExistence(timeout: 5))
+
+        app.buttons["对话记录"].tap()
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        let inside = app.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.45))
+        inside.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.45)))
+        XCTAssertTrue(search.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(newChat.isHittable)
+
+        app.buttons["对话记录"].tap()
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        app.buttons["完成"].tap()
+        XCTAssertTrue(search.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(newChat.isHittable)
+    }
+
+    @MainActor
+    func testEmptyTrashOpensFromHistoryAndClosesWithoutLeavingIt() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        let trash = app.buttons["trashButton"]
+        if !trash.waitForExistence(timeout: 2) { app.buttons["对话记录"].tap() }
+        XCTAssertTrue(trash.waitForExistence(timeout: 5))
+        trash.tap()
+        let close = app.buttons["closeTrash"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["回收站为空"].exists)
+        XCTAssertFalse(app.buttons["emptyTrash"].isEnabled)
+        XCTAssertFalse(app.buttons["deletePermanently"].exists)
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["historySearch"].isHittable)
+    }
+
+    @MainActor
     func testAttachmentPanelOpensWithoutSendingOrPromptingForPermissions() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -24,7 +89,7 @@ final class DeepDeskUITests: XCTestCase {
     }
 
     @MainActor
-    func testWebModesRequireFlashAndStayOffAfterRelaunch() {
+    func testSmartSearchToggleRequiresFlashAndResetsBetweenChatsAndLaunches() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launch()
@@ -32,23 +97,48 @@ final class DeepDeskUITests: XCTestCase {
             app.descendants(matching: .any).matching(identifier: id).firstMatch
         }
         let web = item("webToggle")
+        let thinking = item("thinkingToggleButton")
         XCTAssertTrue(web.waitForExistence(timeout: 10))
+        XCTAssertEqual(web.label, "智能搜索")
+        XCTAssertTrue(web.isEnabled)
+        XCTAssertFalse(item("webOptions").exists)
         XCTAssertEqual(web.value as? String, "已关闭")
+        let initialThinking = thinking.value as? String
         web.tap()
         XCTAssertEqual(web.value as? String, "已开启")
-        item("webOptions").tap()
-        app.buttons["只读链接"].tap()
-        XCTAssertEqual(web.label, "只读链接")
+        XCTAssertEqual(thinking.value as? String, initialThinking)
+        XCTAssertFalse(app.buttons["只读链接"].exists)
+        XCTAssertFalse(app.buttons["关闭联网"].exists)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        web.tap()
+        XCTAssertEqual(web.value as? String, "已关闭")
+
+        thinking.tap()
+        let changedThinking = initialThinking == "已开启" ? "已关闭" : "已开启"
+        XCTAssertEqual(thinking.value as? String, changedThinking)
+        XCTAssertEqual(web.value as? String, "已关闭")
+        web.tap()
+        XCTAssertEqual(thinking.value as? String, changedThinking)
+        thinking.tap()
+        XCTAssertEqual(web.value as? String, "已开启")
+
         item("modelMenu").tap()
+        XCTAssertTrue(app.buttons["DeepSeek V4 Pro"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["API Key 与余额"].exists)
         app.buttons["DeepSeek V4 Pro"].tap()
         XCTAssertEqual(web.value as? String, "已关闭")
+        XCTAssertFalse(web.isEnabled)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        item("modelMenu").tap()
+        app.buttons["DeepSeek Flash"].tap()
+        XCTAssertTrue(web.isEnabled)
+        XCTAssertEqual(web.value as? String, "已关闭")
+
         web.tap()
-        let confirm = app.alerts["切换到 DeepSeek Flash？"]
-        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
-        confirm.buttons["取消"].tap()
+        XCTAssertEqual(web.value as? String, "已开启")
+        app.buttons["newChat"].tap()
         XCTAssertEqual(web.value as? String, "已关闭")
         web.tap()
-        confirm.buttons["切换并开启"].tap()
         XCTAssertEqual(web.value as? String, "已开启")
         app.terminate()
         app.launch()
@@ -123,8 +213,13 @@ final class DeepDeskUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(prompt.waitForExistence(timeout: 10))
         XCTAssertEqual(prompt.value as? String, "123456")
-        app.buttons["新对话"].firstMatch.tap()
+        let newChat = app.buttons["newChat"]
+        newChat.tap()
         let alert = app.alerts["放弃未发送的草稿？"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        alert.buttons["取消"].tap()
+        XCTAssertEqual(prompt.value as? String, "123456")
+        newChat.tap()
         XCTAssertTrue(alert.waitForExistence(timeout: 5))
         alert.buttons["继续"].tap()
         XCTAssertFalse(app.buttons["send"].isEnabled)

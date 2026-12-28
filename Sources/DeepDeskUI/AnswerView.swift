@@ -146,26 +146,27 @@ private struct CodeBlock: View {
     }
 }
 
-private struct AnswerTable: View {
+struct AnswerTable: View {
     let columns: [PresentationIntent.TableColumn]
     let rows: [[Int: AttributedString]]
+    @State private var viewportWidth: CGFloat = 0
 
     var body: some View {
         ScrollView(.horizontal) {
-            Grid(horizontalSpacing: 0, verticalSpacing: 0) {
+            AnswerTableLayout(columnCount: columns.count, viewportWidth: viewportWidth) {
                 ForEach(rows.indices, id: \.self) { row in
-                    GridRow {
-                        ForEach(columns.indices, id: \.self) { column in
-                            Text(withBadges(rows[row][column] ?? AttributedString()))
-                                .fontWeight(row == 0 ? .semibold : .regular)
-                                .frame(maxWidth: 280, alignment: Alignment(horizontal: alignment(column), vertical: .center))
-                                .fixedSize(horizontal: false, vertical: true)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .gridColumnAlignment(alignment(column))
-                        }
+                    ForEach(columns.indices, id: \.self) { column in
+                        let alignment = cellAlignment(column)
+                        Text(withBadges(rows[row][column] ?? AttributedString()))
+                            .fontWeight(row == 0 ? .semibold : .regular)
+                            .multilineTextAlignment(alignment.text)
+                            .lineLimit(nil)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment.frame)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(.primary.opacity(row == 0 ? 0.07 : row.isMultiple(of: 2) ? 0.035 : 0))
                     }
-                    .background(.primary.opacity(row == 0 ? 0.07 : row.isMultiple(of: 2) ? 0.035 : 0))
                 }
             }
             .font(.callout)
@@ -173,13 +174,72 @@ private struct AnswerTable: View {
             .clipShape(RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.12)))
         }
+        .onGeometryChange(for: CGFloat.self) { floor($0.size.width) } action: { viewportWidth = $0 }
     }
 
-    private func alignment(_ column: Int) -> HorizontalAlignment {
+    private func cellAlignment(_ column: Int) -> (text: TextAlignment, frame: Alignment) {
         switch columns[column].alignment {
-        case .right: .trailing
-        case .center: .center
-        default: .leading
+        case .right: (.trailing, .topTrailing)
+        case .center: (.center, .top)
+        default: (.leading, .topLeading)
+        }
+    }
+}
+
+/// A horizontal scroll view proposes no width. Resolve each column first, then
+/// measure every cell at its final width so wrapped lines contribute to row height.
+private struct AnswerTableLayout: Layout {
+    let columnCount: Int
+    let viewportWidth: CGFloat
+
+    struct Metrics {
+        let widths: [CGFloat]
+        let heights: [CGFloat]
+    }
+
+    func makeCache(subviews: Subviews) -> Metrics {
+        guard columnCount > 0 else { return Metrics(widths: [], heights: []) }
+        let limit: CGFloat = 280  // Includes the cell's horizontal padding.
+        var widths = Array(repeating: CGFloat(44), count: columnCount)
+        for (index, cell) in subviews.enumerated() {
+            let column = index % columnCount
+            guard widths[column] < limit else { continue }
+            widths[column] = max(widths[column], min(limit, ceil(cell.sizeThatFits(.unspecified).width)))
+        }
+
+        // Leave short tables alone. On a phone keep two columns readable at once,
+        // with a minimum wrap width for split views and very narrow windows.
+        if viewportWidth > 0, columnCount > 1, widths.reduce(0, +) > viewportWidth {
+            let half = max(144, floor(viewportWidth / 2))
+            widths = widths.map { min($0, half) }
+        }
+
+        var heights = Array(repeating: CGFloat.zero, count: (subviews.count + columnCount - 1) / columnCount)
+        for (index, cell) in subviews.enumerated() {
+            let row = index / columnCount
+            let width = widths[index % columnCount]
+            let size = cell.sizeThatFits(ProposedViewSize(width: width, height: nil))
+            heights[row] = max(heights[row], ceil(size.height))
+        }
+        return Metrics(widths: widths, heights: heights)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Metrics) -> CGSize {
+        CGSize(width: cache.widths.reduce(0, +), height: cache.heights.reduce(0, +))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Metrics) {
+        var origin = bounds.origin
+        for (index, cell) in subviews.enumerated() {
+            let column = index % columnCount
+            let width = cache.widths[column]
+            let height = cache.heights[index / columnCount]
+            cell.place(at: origin, anchor: .topLeading, proposal: ProposedViewSize(width: width, height: height))
+            origin.x += width
+            if column == columnCount - 1 {
+                origin.x = bounds.minX
+                origin.y += height
+            }
         }
     }
 }

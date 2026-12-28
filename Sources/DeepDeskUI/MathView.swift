@@ -48,6 +48,27 @@ struct MathView: View {
                 HStack(spacing: 0) {
                     ForEach(terms.indices, id: \.self) { index in child(terms[index]) }
                 }
+            case let .grid(rows, environment):
+                MathGrid(rows: rows, environment: environment) { child($0) }
+            case let .binomial(top, bottom):
+                MathGrid(rows: [[top], [bottom]], environment: .pmatrix) { child($0, scale: 0.9) }
+            case let .indexedRoot(index, radicand):
+                HStack(alignment: .top, spacing: -size * 0.1) {
+                    child(index, scale: 0.65)
+                    child(.root(radicand)).padding(.top, size * 0.24)
+                }
+            case let .stacked(base, label, below):
+                VStack(spacing: 0) {
+                    if !below { child(label, scale: 0.73) }
+                    child(base)
+                    if below { child(label, scale: 0.73) }
+                }
+            case let .line(inner, below):
+                child(inner)
+                    .padding(below ? .bottom : .top, 2)
+                    .overlay(alignment: below ? .bottom : .top) {
+                        Rectangle().frame(height: 1)
+                    }
             case .fraction(let top, let bottom):
                 Grid(verticalSpacing: 3) {
                     GridRow { child(top, scale: 0.92).padding(.horizontal, 5) }

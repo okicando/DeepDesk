@@ -88,13 +88,13 @@ struct SettingsView: View {
                         }
                     }
                 } header: { Text("DeepSeek API") } footer: {
-                    Text("非官方客户端，密钥仅发送至 api.deepseek.com。")
+                    Text("密钥仅发送至 api.deepseek.com。")
                 }
                 Section {
                     Link("模型价格", destination: URL(string: "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/")!)
                     Link("账户与充值", destination: URL(string: "https://platform.deepseek.com/top_up")!)
                 } header: { Text("费用") } footer: {
-                    Text("DeepSeek 按量计费，含本对话已完成的历史问答。")
+                    Text("DeepSeek 按量计费。")
                 }
                 Section {
                     Toggle("向 DeepSeek Flash 分享所在城市", isOn: Binding(
@@ -105,13 +105,13 @@ struct SettingsView: View {
                         Text(verbatim: status).foregroundStyle(.secondary)
                     }
                 } header: { Text("位置") } footer: {
-                    Text("使用系统大致位置。仅随提问发送城市名，获取失败时留空。")
+                    Text("使用系统大致位置。")
                 }
                 Section {
                     Link("源码与隐私说明", destination: URL(string: "https://github.com/okicando/DeepDesk")!)
                     Button("清除所有对话与草稿", role: .destructive) { deletion = .history; confirm = true }
                 } header: { Text("本机数据") } footer: {
-                    Text("普通对话和草稿存于本机，未额外加密。仅发送已授权材料，重要结论请由专业人员复核。")
+                    Text("所有数据仅保存本地，重要结论请由专业人员复核")
                 }
             }
             .formStyle(.grouped)
@@ -147,7 +147,7 @@ struct SettingsView: View {
                     }
                 }
             } message: {
-                Text(deletion == .key ? "不会撤销开放平台上的密钥，也不会清除对话。" : "将停止生成并永久删除本机对话和草稿，保留 API Key。应用会尝试删除关联的云端附件。删除失败时，附件保留至服务端规定的过期时间。")
+                Text(deletion == .key ? "不会撤销开放平台上的密钥，也不会清除对话。" : "将停止生成，永久删除本机所有对话和草稿并清空回收站，保留 API Key。应用会尝试删除关联的云端附件。删除失败时，附件保留至服务端规定的过期时间。")
             }
         }
         #if os(macOS)

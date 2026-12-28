@@ -83,6 +83,11 @@ struct DraftFilesView: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
+                ForEach(store.editingFiles) { file in
+                    AttachedFileCard(name: file.filename, detail: file.displayDetail, failed: file.expired()) {
+                        store.removeEditingFile(file.id)
+                    }
+                }
                 ForEach(store.attachments) { item in
                     VStack(alignment: .leading, spacing: 3) {
                         let caption = item.file?.displayDetail ?? (item.error != nil ? "上传失败" :
@@ -126,7 +131,7 @@ struct SentFilesView: View {
             HStack(spacing: 8) {
                 ForEach(files) { file in
                     AttachedFileCard(name: file.filename, detail: file.displayDetail, failed: file.expired(),
-                                     remove: store.activeID == store.currentID ? nil : { removing = file })
+                                     remove: store.activeID == store.currentID || store.editingTurnID != nil ? nil : { removing = file })
                 }
             }
         }
@@ -138,7 +143,7 @@ struct SentFilesView: View {
             Button("取消", role: .cancel) {}
             Button("移除", role: .destructive) { store.removeSentFile(file.id) }
         } message: { _ in
-            Text("将停止在后续请求中引用这份文件，并尝试从 DeepSeek 删除。已有文字回答会保留。")
+            Text("将从本对话的所有版本移除这份附件，并尝试从 DeepSeek 删除。已有文字回答会保留。")
         }
     }
 }

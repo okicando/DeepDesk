@@ -14,9 +14,25 @@ protocol KeyStore {
 }
 extension LocalKeychain: KeyStore {}
 
+// A revision owns only its newly uploaded files. Existing references stay
+// with the original turn, and the ordinary draft keeps its own owner.
+@Observable private final class MessageEdit {
+    let owner = UUID()
+    let turnID: UUID
+    var text: String
+    var files: [ChatFile]
+
+    init(_ turn: Turn) {
+        turnID = turn.id
+        text = turn.question
+        files = turn.files
+    }
+}
+
 @MainActor @Observable
 public final class Workspace {
     public private(set) var chats: [Conversation] = []
+    public private(set) var trashedChats: [Conversation] = []
     public private(set) var currentID = UUID()
     public private(set) var temporary = false
     public private(set) var activeID: UUID?
@@ -24,6 +40,7 @@ public final class Workspace {
     public var showSettings = false
     public var errorMessage: String?
 
+    private var edit: MessageEdit?
     private var drafts: [UUID: String] = [:]
     private var temporaryDraft = ""
     @ObservationIgnored private var draftWrite: Task<Void, Never>?
@@ -87,7 +104,8 @@ public final class Workspace {
                 restored[index].title = Self.distinct(restored[index].title, among: reserved)
                 reserved.insert(restored[index].title)
             }
-            chats = restored
+            chats = restored.filter { $0.deletedAt == nil }
+            trashedChats = restored.filter { $0.deletedAt != nil }
             historyLoaded = true
             restoreDrafts()
         } catch { errorMessage = error.localizedDescription }
@@ -126,9 +144,10 @@ public final class Workspace {
 
     public func select(_ id: UUID? = nil, temporary: Bool = false) {
         if let id, !chats.contains(where: { $0.id == id }) { return }
+        cancelEdit()
         if self.temporary {
             if activeID == currentID { stop() }
-            discardFiles(in: currentID, sent: temporaryChat?.turns.flatMap(\.files) ?? [])
+            discardFiles(in: currentID, sent: temporaryChat?.allFiles ?? [])
             temporaryChat = nil
             temporaryDraft = ""
         } else if current == nil {
@@ -150,28 +169,111 @@ public final class Workspace {
         }
     }
 
+    @discardableResult
+    public func setPinned(_ pinned: Bool, for ids: Set<UUID>) -> Bool {
+        guard !ids.isEmpty else { return false }
+        var updated = chats
+        var changed = false
+        for index in updated.indices where ids.contains(updated[index].id) && updated[index].isPinned != pinned {
+            updated[index].isPinned = pinned
+            changed = true
+        }
+        guard changed, persist(updated) else { return false }
+        chats = updated
+        return true
+    }
+
     public func delete(_ id: UUID) {
-        if activeID == id { stop() }
-        let retained = chats.filter { $0.id != id }
-        guard persist(retained) else { return }
-        discardFiles(in: id, sent: chats.first(where: { $0.id == id })?.turns.flatMap(\.files) ?? [])
+        moveToTrash([id])
+    }
+
+    @discardableResult
+    public func moveToTrash(_ ids: Set<UUID>) -> Bool {
+        guard !ids.isEmpty else { return false }
+        var moved = chats.filter { ids.contains($0.id) }
+        guard !moved.isEmpty else { return false }
+        let retained = chats.filter { !ids.contains($0.id) }
+        let now = Date()
+        for index in moved.indices {
+            moved[index].deletedAt = now
+            // Snapshot the latest stream tail without stopping a live reply if saving fails.
+            if moved[index].id == activeID, var buffer = generationBuffer,
+               let last = moved[index].turns.indices.last {
+                buffer.interrupt("已停止生成。")
+                moved[index].turns[last] = buffer.turn
+            }
+        }
+        let trash = moved + trashedChats
+        guard persist(retained, trash: trash) else { return false }
+        if let activeID, moved.contains(where: { $0.id == activeID }) {
+            generation?.cancel()
+            resetGeneration()
+        }
         chats = retained
-        drafts[id] = nil
-        excludedDrafts.remove(id)
-        if currentID == id {
+        trashedChats = trash
+        for chat in moved { cancelPendingUploads(in: chat.id) }
+        if moved.contains(where: { $0.id == currentID }) {
+            cancelEdit()
             currentID = unsentID ?? UUID()
             unsentID = nil
         }
         draftsChanged = true
         flushDrafts()
+        return true
+    }
+
+    public func restore(_ id: UUID) {
+        guard let index = trashedChats.firstIndex(where: { $0.id == id }) else { return }
+        var trash = trashedChats
+        var chat = trash.remove(at: index)
+        chat.deletedAt = nil
+        var updated = chats
+        let position = updated.firstIndex { $0.updatedAt < chat.updatedAt } ?? updated.endIndex
+        updated.insert(chat, at: position)
+        guard persist(updated, trash: trash) else { return }
+        chats = updated
+        trashedChats = trash
+    }
+
+    public func deletePermanently(_ id: UUID) {
+        purgeTrash { $0.id == id }
+    }
+
+    public func emptyTrash() {
+        purgeTrash { _ in true }
+    }
+
+    private func purgeTrash(where shouldDelete: (Conversation) -> Bool) {
+        let removed = trashedChats.filter(shouldDelete)
+        guard !removed.isEmpty else { return }
+        // Keep the recovery path if we cannot identify the associated drafts and files.
+        guard draftsLoaded, (try? history.draftStore(for: SavedDraft.self).load()) != nil else {
+            errorMessage = "无法读取本机草稿，已保留回收站中的对话。请检查设备权限并重新打开应用。"
+            return
+        }
+        let remaining = trashedChats.filter { !shouldDelete($0) }
+        guard persist(chats, trash: remaining) else { return }
+        trashedChats = remaining
+        var files = [ChatFile]()
+        for chat in removed {
+            drafts[chat.id] = nil
+            excludedDrafts.remove(chat.id)
+            files += chat.allFiles
+            files += fileDrafts.removeValue(forKey: chat.id)?.compactMap(\.file) ?? []
+        }
+        draftsChanged = true
+        flushDrafts()
+        deleteRemote(files)
     }
 
     public func clearAll() {
         stop()
-        guard persist([]) else { return }
-        for chat in chats { discardFiles(in: chat.id, sent: chat.turns.flatMap(\.files)) }
+        guard persist([], trash: []) else { return }
+        cancelEdit()
+        for chat in chats + trashedChats { discardFiles(in: chat.id, sent: chat.allFiles) }
         for id in Array(fileDrafts.keys) where id != temporaryChat?.id { discardFiles(in: id) }
         chats = []
+        trashedChats = []
         draftWrite?.cancel()
         draftWrite = nil
         drafts = [:]
@@ -198,64 +300,133 @@ public final class Workspace {
     }
 
     @discardableResult
-    private func persist(_ items: [Conversation]) -> Bool {
+    private func persist(_ items: [Conversation], trash: [Conversation]? = nil) -> Bool {
         guard historyLoaded else {
             errorMessage = "原有记录无法读取，已暂停保存。请检查设备权限并重新打开应用。"
             return false
         }
-        do { try history.save(items); return true }
+        // Move between history and trash with a single atomic archive replacement.
+        do { try history.save(items + (trash ?? trashedChats)); return true }
         catch { errorMessage = error.localizedDescription; return false }
+    }
+
+    public var editingTurnID: UUID? { edit?.turnID }
+    public var editingFiles: [ChatFile] { edit?.files ?? [] }
+    public var inputText: String {
+        get { edit?.text ?? draft }
+        set {
+            if edit != nil { edit?.text = newValue }
+            else { draft = newValue }
+        }
+    }
+
+    @discardableResult
+    public func editMessage(_ id: UUID) -> Bool {
+        guard activeID == nil, edit == nil, let turn = current?.turns.first(where: { $0.id == id }) else { return false }
+        edit = MessageEdit(turn)
+        return true
+    }
+
+    public func removeEditingFile(_ id: String) {
+        edit?.files.removeAll { $0.id == id }
+    }
+
+    public func cancelEdit() {
+        guard let edit else { return }
+        discardFiles(in: edit.owner)
+        self.edit = nil
+    }
+
+    @discardableResult
+    public func switchVersion(of turnID: UUID, to index: Int) -> Bool {
+        guard activeID == nil, edit == nil, var chat = current,
+              chat.switchVersion(of: turnID, to: index) else { return false }
+        return replaceCurrent(chat)
+    }
+
+    private func replaceCurrent(_ chat: Conversation) -> Bool {
+        if temporary {
+            temporaryChat = chat
+        } else {
+            guard let index = chats.firstIndex(where: { $0.id == chat.id }) else { return false }
+            var updated = chats
+            updated[index] = chat
+            guard persist(updated) else { return false }
+            chats = updated
+        }
+        return true
     }
 
     public func send(model: String, thinking: Bool, retry: Bool = false, web: WebMode = .off, location: String? = nil) {
         guard activeID == nil else { return }
-        let prompt = retry ? (current?.turns.last?.question ?? "") : draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !retry || current?.turns.last != nil else { return }
-        guard retry || attachments.allSatisfy({ $0.file != nil }) else {
+        if retry {
+            if let last = current?.turns.last {
+                regenerate(last.id, model: model, thinking: thinking, web: web, location: location)
+            }
+            return
+        }
+        guard attachments.allSatisfy({ $0.file != nil }) else {
             errorMessage = "请等待附件解析完成，或移除失败的附件。"
             return
         }
-        let attached = retry ? (current?.turns.last?.files ?? []) : attachments.compactMap(\.file)
-        guard !prompt.isEmpty || !attached.isEmpty else { return }
+        _ = startReply(revising: editingTurnID, question: inputText, files: editingFiles + attachments.compactMap(\.file),
+                       model: model, thinking: thinking, web: web, location: location)
+    }
+
+    @discardableResult
+    public func regenerate(_ turnID: UUID, question: String? = nil, files: [ChatFile]? = nil,
+                           model: String, thinking: Bool, web: WebMode = .off, location: String? = nil) -> Bool {
+        guard activeID == nil, edit == nil, let turn = current?.turns.first(where: { $0.id == turnID }) else { return false }
+        let retained = files ?? turn.files
+        guard retained.allSatisfy(turn.files.contains) else { return false }
+        return startReply(revising: turnID, question: question ?? turn.question, files: retained,
+                          model: model, thinking: thinking, web: web, location: location)
+    }
+
+    private func startReply(revising turnID: UUID?, question: String, files attached: [ChatFile],
+                            model: String, thinking: Bool, web: WebMode, location: String?) -> Bool {
+        let prompt = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty || !attached.isEmpty else { return false }
         var chat = current ?? Conversation(id: currentID, question: prompt)
-        let firstRequest = chat.turns.isEmpty
-        if retry { chat.turns.removeLast() }
+        let firstRequest = chat.turns.isEmpty && turnID == nil
+        // Work on a copy until validation and the atomic history write succeed.
+        if let turnID, !chat.startVersion(of: turnID) { return false }
         let references = chat.referenceFiles + attached
         if !references.isEmpty && !DeepSeekClient.supportsWeb(model) {
             errorMessage = DeepSeekError.filesUnsupported.localizedDescription
-            return
+            return false
         }
         guard references.count <= DeepSeekClient.maxFileReferences else {
             errorMessage = DeepSeekError.tooManyFiles.localizedDescription
-            return
+            return false
         }
         guard web == .off || DeepSeekClient.supportsWeb(model) else {
             errorMessage = DeepSeekError.webUnsupported.localizedDescription
-            return
+            return false
         }
         let key: String
         do {
             guard let stored = try vault.read(), !stored.isEmpty else {
                 configured = false
                 showSettings = true
-                return
+                return false
             }
             key = stored
-        } catch { errorMessage = error.localizedDescription; return }
+        } catch { errorMessage = error.localizedDescription; return false }
         guard !prompt.contains(key) else {
-            if !temporary && !retry {
+            if !temporary && turnID == nil {
                 excludedDrafts.insert(currentID)
                 draftsChanged = true
                 flushDrafts()
             }
             errorMessage = "输入中含有已保存的 API Key，请移除后再发送。"
-            return
+            return false
         }
 
         let time = requestTime()
         guard !references.contains(where: { $0.expired(at: time.date) }) else {
             errorMessage = "附件已过期。请移除过期附件后重新上传，或新建对话。"
-            return
+            return false
         }
         if firstRequest {
             if let first = attached.first {
@@ -274,10 +445,14 @@ public final class Workspace {
         } else {
             var updated = chats.filter { $0.id != currentID }
             updated.insert(chat, at: 0)
-            guard persist(updated) else { return }
+            guard persist(updated) else { return false }
             chats = updated
         }
-        if !retry {
+        if let edit {
+            // Ownership has passed to the new turn. Do not delete these uploads.
+            fileDrafts[edit.owner] = nil
+            self.edit = nil
+        } else if turnID == nil {
             fileDrafts[currentID] = nil
             draft = ""
             if !temporary && !attached.isEmpty { saveFileDrafts() }
@@ -316,6 +491,7 @@ public final class Workspace {
             }
             self?.update(id, turn: completed, finished: true)
         }
+        return true
     }
 
     private func applyTitle(_ proposed: String, to id: UUID, firstTurn: UUID) {
@@ -348,13 +524,15 @@ public final class Workspace {
             chats[index].turns[last] = turn
             if finished { persist(chats) }
         }
-        if finished {
-            pendingRefresh?.cancel()
-            pendingRefresh = nil
-            generationBuffer = nil
-            activeID = nil
-            generation = nil
-        }
+        if finished { resetGeneration() }
+    }
+
+    private func resetGeneration() {
+        pendingRefresh?.cancel()
+        pendingRefresh = nil
+        generationBuffer = nil
+        activeID = nil
+        generation = nil
     }
 }
 
@@ -369,12 +547,17 @@ extension Workspace {
         var files: [ChatFile]?
     }
 
+    private func draftOwner(_ id: UUID) -> Conversation? {
+        chats.first { $0.id == id } ?? trashedChats.first { $0.id == id }
+    }
+
     private func restoreDrafts() {
         do {
             let entries = try history.draftStore(for: SavedDraft.self).load()
             var selected: UUID?
             for entry in entries where !entry.text.isEmpty || entry.files?.isEmpty == false {
-                let count = chats.first { $0.id == entry.id }?.turns.count
+                let owner = draftOwner(entry.id)
+                let count = owner?.draftGeneration
                 if entry.turnCount == 0, count == nil, unsentID == nil {
                     unsentID = entry.id
                 } else if count != entry.turnCount {
@@ -382,7 +565,7 @@ extension Workspace {
                 }
                 if !entry.text.isEmpty { drafts[entry.id] = entry.text }
                 if let ready = entry.files { fileDrafts[entry.id] = ready.map(DraftAttachment.init(restoring:)) }
-                if entry.selected { selected = entry.id }
+                if entry.selected, owner?.deletedAt == nil { selected = entry.id }
             }
             if let id = selected ?? unsentID {
                 currentID = id
@@ -413,7 +596,7 @@ extension Workspace {
         draftWrite = nil
         guard draftsLoaded, draftsChanged else { return }
         var entries: [SavedDraft] = []
-        for id in Set(drafts.keys).union(fileDrafts.keys) where id != temporaryChat?.id && !(temporary && id == currentID) {
+        for id in Set(drafts.keys).union(fileDrafts.keys) where id != edit?.owner && id != temporaryChat?.id && !(temporary && id == currentID) {
             var text = drafts[id] ?? ""
             let ready = fileDrafts[id]?.compactMap(\.file) ?? []
             guard !text.isEmpty || !ready.isEmpty else { continue }
@@ -428,7 +611,7 @@ extension Workspace {
                 guard !ready.isEmpty else { continue }
                 text = ""
             }
-            let count = chats.first { $0.id == id }?.turns.count
+            let count = draftOwner(id)?.draftGeneration
             guard count != nil || id == unsentID || id == currentID else { continue }
             entries.append(SavedDraft(id: id, text: text, turnCount: count ?? 0, selected: id == currentID, files: ready.isEmpty ? nil : ready))
         }
@@ -452,12 +635,14 @@ extension Workspace {
         var lifetime: Int { temporary ? 3600 : 30 * 86400 }
     }
 
-    public var attachments: [DraftAttachment] { fileDrafts[currentID] ?? [] }
+    private var attachmentOwner: UUID { edit?.owner ?? currentID }
+    public var attachments: [DraftAttachment] { fileDrafts[attachmentOwner] ?? [] }
     public var hasDraft: Bool { !draft.isEmpty || !attachments.isEmpty }
     public var remainingFiles: Int {
         let chat = current
         let pending = activeID == currentID && chat?.turns.last?.notice != nil ? chat?.turns.last?.files.count ?? 0 : 0
-        return max(0, DeepSeekClient.maxFileReferences - (chat?.referenceFiles.count ?? 0) - pending - attachments.count)
+        let prior = chat?.referenceFiles(before: editingTurnID).count ?? 0
+        return max(0, DeepSeekClient.maxFileReferences - prior - pending - editingFiles.count - attachments.count)
     }
 
     public func upload(_ urls: [URL], richLayout: Bool) {
@@ -481,7 +666,7 @@ extension Workspace {
                 guard !name.contains(key), !Self.looksLikeKey(name) else { throw FileServiceError.invalidName }
                 return DraftAttachment(source, purpose: try FilePurpose.resolve(filename: name, richLayout: richLayout))
             }
-            fileDrafts[currentID, default: []].append(contentsOf: items)
+            fileDrafts[attachmentOwner, default: []].append(contentsOf: items)
             for entry in items { enqueue(entry.id, key: key) }
             pumpUploads()
         } catch { errorMessage = error.localizedDescription }
@@ -509,7 +694,7 @@ extension Workspace {
     }
 
     private func enqueue(_ id: UUID, key: String) {
-        waiting.append(UploadJob(owner: currentID, attachment: id, key: key,
+        waiting.append(UploadJob(owner: attachmentOwner, attachment: id, key: key,
                                  temporary: temporary))
     }
 
@@ -538,7 +723,7 @@ extension Workspace {
                     self.fileDrafts[owner]?[i].file = file
                     self.fileDrafts[owner]?[i].source = nil
                     self.fileDrafts[owner]?[i].uploading = false
-                    if !job.temporary { self.saveFileDrafts() }
+                    if !job.temporary, self.edit?.owner != owner { self.saveFileDrafts() }
                 } catch {
                     guard !Task.isCancelled, let self, let i = self.fileDrafts[owner]?.firstIndex(where: { $0.id == id }) else { return }
                     self.fileDrafts[owner]?[i].uploading = false
@@ -552,7 +737,7 @@ extension Workspace {
     public func retryAttachment(_ id: UUID) {
         guard transfers[id] == nil, let index = attachments.firstIndex(where: { $0.id == id && $0.error != nil }),
               let key = uploadKey() else { return }
-        fileDrafts[currentID]?[index].error = nil
+        fileDrafts[attachmentOwner]?[index].error = nil
         enqueue(id, key: key)
         pumpUploads()
     }
@@ -561,24 +746,17 @@ extension Workspace {
         guard let entry = attachments.first(where: { $0.id == id }) else { return }
         waiting.removeAll { $0.attachment == id }
         transfers[id]?.cancel()
-        fileDrafts[currentID]?.removeAll { $0.id == id }
-        if attachments.isEmpty { fileDrafts[currentID] = nil }
-        if !temporary { saveFileDrafts() }
+        fileDrafts[attachmentOwner]?.removeAll { $0.id == id }
+        if attachments.isEmpty { fileDrafts[attachmentOwner] = nil }
+        if !temporary, edit == nil { saveFileDrafts() }
         if let file = entry.file { deleteRemote([file]) }
     }
 
     public func removeSentFile(_ id: String) {
-        guard currentID != activeID, var chat = current,
+        guard currentID != activeID, edit == nil, var chat = current,
               let file = chat.turns.flatMap(\.files).first(where: { $0.id == id }) else { return }
-        for i in chat.turns.indices { chat.turns[i].files.removeAll { $0.id == id } }
-        if temporary {
-            temporaryChat = chat
-        } else if let index = chats.firstIndex(where: { $0.id == currentID }) {
-            var updated = chats
-            updated[index] = chat
-            guard persist(updated) else { return }
-            chats = updated
-        }
+        chat.removeFileFromAllVersions(id)
+        guard replaceCurrent(chat) else { return }
         deleteRemote([file])
     }
 
@@ -587,10 +765,17 @@ extension Workspace {
         flushDrafts()
     }
 
-    private func discardFiles(in owner: UUID, sent: [ChatFile] = []) {
-        let entries = fileDrafts.removeValue(forKey: owner) ?? []
+    private func cancelPendingUploads(in owner: UUID) {
         waiting.removeAll { $0.owner == owner }
-        for entry in entries { transfers[entry.id]?.cancel() }
+        guard let entries = fileDrafts[owner] else { return }
+        for entry in entries where entry.file == nil { transfers[entry.id]?.cancel() }
+        let ready = entries.filter { $0.file != nil }
+        fileDrafts[owner] = ready.isEmpty ? nil : ready
+    }
+
+    private func discardFiles(in owner: UUID, sent: [ChatFile] = []) {
+        cancelPendingUploads(in: owner)
+        let entries = fileDrafts.removeValue(forKey: owner) ?? []
         deleteRemote(sent + entries.compactMap(\.file))
         if !temporary && !entries.isEmpty { draftsChanged = true }
     }
